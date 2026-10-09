@@ -1,0 +1,19 @@
+[project]
+name = "norwindoss"
+version = "0.1.0"
+description = "Offline AI assistant that runs on a local model (no Internet)."
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+llama = ["llama-cpp-python>=0.2.90"]
+
+[project.scripts]
+norwindoss = "norwindoss.cli:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["norwindoss"]

@@ -1,0 +1,128 @@
+"""Command-line chat interface."""
+
+import argparse
+import os
+import sys
+from pathlib import Path
+from typing import Optional
+
+from . import offline
+from .assistant import DEFAULT_SYSTEM, Assistant
+from .backends import LlamaCppBackend, OllamaBackend
+
+HELP = """Commands:
+  /reset         clear the conversation
+  /save FILE     save the conversation to FILE
+  /load FILE     load a saved conversation
+  /system TEXT   change the system prompt (also resets the conversation)
+  /help          show this help
+  /quit          exit"""
+
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="norwindoss", description="Offline AI assistant.")
+    p.add_argument("--backend", choices=["llama-cpp", "ollama"], default="llama-cpp")
+    p.add_argument("--model", help="GGUF path (llama-cpp) or model name (ollama). "
+                   "Defaults to $NORWINDOSS_MODEL, or the only .gguf in ./models.")
+    p.add_argument("--ollama-host", default="http://127.0.0.1:11434")
+    p.add_argument("--ctx", type=int, default=4096, help="context window in tokens")
+    p.add_argument("--max-tokens", type=int, default=512)
+    p.add_argument("--temperature", type=float, default=0.7)
+    p.add_argument("--threads", type=int, default=None)
+    p.add_argument("--gpu-layers", type=int, default=0)
+    p.add_argument("--system", default=DEFAULT_SYSTEM)
+    p.add_argument("-p", "--prompt", help="answer one prompt and exit")
+    return p
+
+
+def resolve_model(args) -> str:
+    model = args.model or os.environ.get("NORWINDOSS_MODEL")
+    if model:
+        return model
+    if args.backend == "llama-cpp":
+        found = sorted(Path("models").glob("*.gguf"))
+        if len(found) == 1:
+            return str(found[0])
+        raise SystemExit(
+            "No model chosen. Put exactly one .gguf file in ./models, or pass --model PATH."
+        )
+    raise SystemExit("Pass --model NAME for the ollama backend (e.g. --model llama3.2).")
+
+
+def make_backend(args):
+    model = resolve_model(args)
+    if args.backend == "ollama":
+        return OllamaBackend(model, args.ollama_host)
+    if not Path(model).is_file():
+        raise SystemExit(f"Model file not found: {model}")
+    return LlamaCppBackend(model, args.ctx, args.threads, args.gpu_layers)
+
+
+def run_turn(assistant: Assistant, text: str, out=sys.stdout) -> None:
+    for piece in assistant.ask(text):
+        out.write(piece)
+        out.flush()
+    out.write("\n")
+
+
+def repl(assistant: Assistant) -> None:
+    print("NorwinDoss (offline). Type /help for commands.")
+    while True:
+        try:
+            line = input("\nyou> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        if not line:
+            continue
+        if line.startswith("/"):
+            cmd, _, rest = line.partition(" ")
+            rest = rest.strip()
+            if cmd in ("/quit", "/exit"):
+                return
+            elif cmd == "/help":
+                print(HELP)
+            elif cmd == "/reset":
+                assistant.reset()
+                print("Conversation cleared.")
+            elif cmd == "/system" and rest:
+                assistant.system = rest
+                assistant.reset()
+                print("System prompt updated.")
+            elif cmd in ("/save", "/load") and rest:
+                try:
+                    (assistant.save if cmd == "/save" else assistant.load)(Path(rest))
+                    print("Done.")
+                except (OSError, ValueError) as e:
+                    print(f"Error: {e}")
+            else:
+                print("Unknown command or missing argument. /help for help.")
+            continue
+        print("bot> ", end="", flush=True)
+        try:
+            run_turn(assistant, line)
+        except KeyboardInterrupt:
+            print("\n[interrupted]")
+        except Exception as e:
+            print(f"\n[error: {e}]")
+
+
+def main(argv: Optional[list] = None) -> int:
+    args = build_parser().parse_args(argv)
+    offline.install()  # nothing below can reach beyond this machine
+    assistant = Assistant(
+        make_backend(args),
+        system=args.system,
+        temperature=args.temperature,
+        max_tokens=args.max_tokens,
+        context_tokens=args.ctx,
+    )
+    if args.prompt:
+        run_turn(assistant, args.prompt)
+    else:
+        repl(assistant)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
