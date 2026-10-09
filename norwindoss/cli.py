@@ -8,6 +8,7 @@ from typing import Optional
 
 from . import offline
 from .assistant import DEFAULT_SYSTEM, Assistant
+from .voice import Listener, Speaker, split_sentences
 from .backends import LlamaCppBackend, OllamaBackend
 
 HELP = """Commands:
@@ -31,6 +32,12 @@ def build_parser():
     p.add_argument("--threads", type=int, default=None)
     p.add_argument("--gpu-layers", type=int, default=0)
     p.add_argument("--system", default=DEFAULT_SYSTEM)
+    p.add_argument("--voice", action="store_true",
+                   help="talk instead of type (offline Vosk speech-to-text + Piper/eSpeak TTS)")
+    p.add_argument("--vosk-model", default=os.environ.get("VOSK_MODEL", "models/vosk"),
+                   help="path to an unzipped Vosk model directory")
+    p.add_argument("--piper-voice", default=os.environ.get("PIPER_VOICE"),
+                   help="path to a Piper .onnx voice (otherwise eSpeak NG is used)")
     p.add_argument("-p", "--prompt", help="answer one prompt and exit")
     return p
 
@@ -58,11 +65,54 @@ def make_backend(args):
     return LlamaCppBackend(model, args.ctx, args.threads, args.gpu_layers)
 
 
-def run_turn(assistant: Assistant, text: str, out=sys.stdout) -> None:
-    for piece in assistant.ask(text):
+def run_turn(assistant: Assistant, text: str, out=sys.stdout, speaker=None) -> None:
+    reply = assistant.ask(text)
+    for piece in reply if speaker is None else _tee(reply, speaker):
         out.write(piece)
         out.flush()
     out.write("\n")
+
+
+def _tee(reply, speaker):
+    """Yield text chunks unchanged, speaking each finished sentence along the way."""
+    buf = ""
+    for piece in reply:
+        yield piece
+        buf += piece
+        sentences = list(split_sentences([buf]))
+        # Everything but the trailing fragment is complete.
+        if len(sentences) > 1:
+            for s in sentences[:-1]:
+                speaker.say(s)
+            buf = sentences[-1]
+    if buf.strip():
+        speaker.say(buf.strip())
+
+
+def voice_loop(assistant: Assistant, listener, speaker) -> None:
+    print("NorwinDoss voice mode (offline). Say 'quit' or press Ctrl+C to exit.")
+    while True:
+        try:
+            print("\n[listening...]")
+            heard = listener.listen()
+        except KeyboardInterrupt:
+            print()
+            return
+        print(f"you> {heard}")
+        if heard.lower().strip(" .") in ("quit", "exit", "goodbye"):
+            speaker.say("Goodbye.")
+            return
+        if heard.lower().strip(" .") in ("reset", "clear conversation"):
+            assistant.reset()
+            speaker.say("Conversation cleared.")
+            continue
+        print("bot> ", end="", flush=True)
+        try:
+            run_turn(assistant, heard, speaker=speaker)
+        except KeyboardInterrupt:
+            print("\n[interrupted]")
+        except Exception as e:
+            print(f"\n[error: {e}]")
 
 
 def repl(assistant: Assistant) -> None:
@@ -117,7 +167,9 @@ def main(argv: Optional[list] = None) -> int:
         max_tokens=args.max_tokens,
         context_tokens=args.ctx,
     )
-    if args.prompt:
+    if args.voice:
+        voice_loop(assistant, Listener(args.vosk_model), Speaker(args.piper_voice))
+    elif args.prompt:
         run_turn(assistant, args.prompt)
     else:
         repl(assistant)

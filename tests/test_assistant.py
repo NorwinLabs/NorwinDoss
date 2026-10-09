@@ -59,3 +59,27 @@ class OfflineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VoiceTests(unittest.TestCase):
+    def test_split_sentences(self):
+        from norwindoss.voice import split_sentences
+        out = list(split_sentences(["Hello the", "re. How are", " you? Fine"]))
+        self.assertEqual(out, ["Hello there.", "How are you?", "Fine"])
+
+    def test_run_turn_speaks_each_sentence(self):
+        import io
+        from norwindoss.cli import run_turn
+
+        class B(Backend):
+            def stream(self, m, t, n):
+                yield from ["One. Tw", "o! Thr", "ee"]
+
+        class Spk:
+            said = []
+            def say(self, t): self.said.append(t)
+
+        spk, buf = Spk(), io.StringIO()
+        run_turn(Assistant(B()), "x", out=buf, speaker=spk)
+        self.assertEqual(spk.said, ["One.", "Two!", "Three"])
+        self.assertEqual(buf.getvalue(), "One. Two! Three\n")

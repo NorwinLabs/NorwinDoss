@@ -27,6 +27,19 @@ In chat: `/help`, `/reset`, `/save FILE`, `/load FILE`, `/system TEXT`, `/quit`.
 
 Good small models: Llama 3.2 3B Instruct, Qwen2.5 3B/7B Instruct, Phi-3.5 mini (Q4_K_M quantizations).
 
+## Voice (free, open-source, offline)
+
+- **Speech-to-text:** [Vosk](https://alphacephei.com/vosk/models) (Apache-2.0). Download e.g. `vosk-model-small-en-us-0.15`, unzip to `models/vosk`.
+- **Text-to-speech:** [Piper](https://github.com/OHF-Voice/piper1-gpl) neural voices ([download](https://huggingface.co/rhasspy/piper-voices), need the `.onnx` and `.onnx.json`), or eSpeak NG as a zero-download fallback.
+
+```bash
+sudo apt install libportaudio2 espeak-ng     # audio + fallback voice
+pip install -e '.[llama,voice]'
+norwindoss --voice --piper-voice models/en_US-lessac-medium.onnx
+```
+
+It listens, answers, and speaks each sentence as soon as it is generated. Say "quit" to exit or "reset" to clear the conversation. `--vosk-model` / `$VOSK_MODEL` and `--piper-voice` / `$PIPER_VOICE` set the paths. The offline guard stays on in voice mode.
+
 ## Tests
 
 ```bash
