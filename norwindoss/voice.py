@@ -31,6 +31,16 @@ def split_sentences(pieces: Iterable[str]) -> Iterator[str]:
         yield buf.strip()
 
 
+# Speech recognizers often mishear short names, so accept near-sounds too.
+DEFAULT_WAKE_WORDS = ("doss", "dos", "dose", "boss", "toss", "dawn's")
+
+
+def heard_wake(text: str, words: Iterable[str] = DEFAULT_WAKE_WORDS) -> bool:
+    """True if any wake word appears as a whole word in recognized text."""
+    heard = re.findall(r"[\w']+", text.lower())
+    return any(w in heard for w in words)
+
+
 class Listener:
     """Microphone -> text with Vosk. Returns one utterance per call."""
 
@@ -55,10 +65,34 @@ class Listener:
         self._vosk = vosk
         self.rate = sample_rate
 
-    def listen(self) -> str:
+    def wait_for_wake(self, words: Iterable[str] = DEFAULT_WAKE_WORDS) -> None:
+        """Block (using almost no CPU) until a wake word is heard."""
         import json
 
+        words = list(words)
+        # A tiny grammar makes detection fast and cuts false triggers from speech.
+        rec = self._vosk.KaldiRecognizer(
+            self._model, self.rate, json.dumps(words + ["[unk]"])
+        )
+        with self._sd.RawInputStream(
+            samplerate=self.rate, blocksize=2000, dtype="int16", channels=1
+        ) as stream:
+            while True:
+                data, _ = stream.read(2000)
+                if rec.AcceptWaveform(bytes(data)):
+                    text = json.loads(rec.Result()).get("text", "")
+                else:
+                    text = json.loads(rec.PartialResult()).get("partial", "")
+                if heard_wake(text, words):
+                    return
+
+    def listen(self, timeout: Optional[float] = None) -> Optional[str]:
+        """Return one spoken utterance, or None if nothing is said within `timeout` seconds."""
+        import json
+        import time
+
         rec = self._vosk.KaldiRecognizer(self._model, self.rate)
+        start = time.monotonic()
         with self._sd.RawInputStream(
             samplerate=self.rate, blocksize=4000, dtype="int16", channels=1
         ) as stream:
@@ -68,6 +102,10 @@ class Listener:
                     text = json.loads(rec.Result()).get("text", "").strip()
                     if text:
                         return text
+                elif json.loads(rec.PartialResult()).get("partial"):
+                    start = time.monotonic()  # still mid-sentence; don't time out
+                if timeout is not None and time.monotonic() - start > timeout:
+                    return None
 
 
 class Speaker:

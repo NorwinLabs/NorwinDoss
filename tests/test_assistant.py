@@ -83,3 +83,37 @@ class VoiceTests(unittest.TestCase):
         run_turn(Assistant(B()), "x", out=buf, speaker=spk)
         self.assertEqual(spk.said, ["One.", "Two!", "Three"])
         self.assertEqual(buf.getvalue(), "One. Two! Three\n")
+
+
+class WakeTests(unittest.TestCase):
+    def test_heard_wake(self):
+        from norwindoss.voice import heard_wake
+        self.assertTrue(heard_wake("hey Doss what's up"))
+        self.assertTrue(heard_wake("doss"))
+        self.assertFalse(heard_wake("the dossier is ready"))
+        self.assertFalse(heard_wake(""))
+
+    def test_voice_loop_flow(self):
+        import io, contextlib
+        from norwindoss.cli import voice_loop
+
+        class L:
+            def __init__(self): self.script = ["doss tell me a joke", None, "quit"]; self.wakes = 0
+            def wait_for_wake(self, w): self.wakes += 1
+            def listen(self, timeout=None): return self.script.pop(0)
+
+        class Spk:
+            said = []
+            def say(self, t): self.said.append(t)
+
+        class B(Backend):
+            def stream(self, m, t, n):
+                self.q = m[-1]["content"]
+                yield "Ha."
+
+        b, spk, l = B(), Spk(), L()
+        with contextlib.redirect_stdout(io.StringIO()):
+            voice_loop(Assistant(b), l, spk, ["doss"])
+        self.assertEqual(b.q, "tell me a joke")   # wake word stripped
+        self.assertEqual(l.wakes, 2)              # slept after silence, woke again
+        self.assertEqual(spk.said, ["Yes?", "Ha.", "Yes?", "Goodbye."])

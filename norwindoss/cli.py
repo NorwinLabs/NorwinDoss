@@ -8,7 +8,7 @@ from typing import Optional
 
 from . import offline
 from .assistant import DEFAULT_SYSTEM, Assistant
-from .voice import Listener, Speaker, split_sentences
+from .voice import DEFAULT_WAKE_WORDS, Listener, Speaker, split_sentences
 from .backends import LlamaCppBackend, OllamaBackend
 
 HELP = """Commands:
@@ -38,6 +38,10 @@ def build_parser():
                    help="path to an unzipped Vosk model directory")
     p.add_argument("--piper-voice", default=os.environ.get("PIPER_VOICE"),
                    help="path to a Piper .onnx voice (otherwise eSpeak NG is used)")
+    p.add_argument("--wake-word", action="append",
+                   help="word that wakes the assistant (repeatable; default: doss and near-sounds)")
+    p.add_argument("--awake-secs", type=float, default=8.0,
+                   help="silence before going back to sleep")
     p.add_argument("-p", "--prompt", help="answer one prompt and exit")
     return p
 
@@ -89,28 +93,41 @@ def _tee(reply, speaker):
         speaker.say(buf.strip())
 
 
-def voice_loop(assistant: Assistant, listener, speaker) -> None:
-    print("NorwinDoss voice mode (offline). Say 'quit' or press Ctrl+C to exit.")
+def voice_loop(assistant: Assistant, listener, speaker, wake_words=None, awake_secs=8.0) -> None:
+    """Sleep until a wake word, then hold a conversation until `awake_secs` of silence."""
+    wake_words = wake_words or list(DEFAULT_WAKE_WORDS)
+    print(f"NorwinDoss voice mode (offline). Say '{wake_words[0]}' to wake me. Ctrl+C exits.")
     while True:
         try:
-            print("\n[listening...]")
-            heard = listener.listen()
+            print("\n[sleeping... say the wake word]")
+            listener.wait_for_wake(wake_words)
+            speaker.say("Yes?")
+            while True:
+                print("[listening...]")
+                heard = listener.listen(timeout=awake_secs)
+                if heard is None:
+                    break  # silence: back to sleep
+                # Allow "doss, what time is it" - drop the wake word itself.
+                heard = " ".join(w for w in heard.split() if w.lower() not in wake_words)
+                if not heard:
+                    continue
+                print(f"you> {heard}")
+                cmd = heard.lower().strip(" .")
+                if cmd in ("quit", "exit", "goodbye", "shut down"):
+                    speaker.say("Goodbye.")
+                    return
+                if cmd in ("sleep", "go to sleep", "stop"):
+                    speaker.say("Going to sleep.")
+                    break
+                if cmd in ("reset", "clear conversation"):
+                    assistant.reset()
+                    speaker.say("Conversation cleared.")
+                    continue
+                print("bot> ", end="", flush=True)
+                run_turn(assistant, heard, speaker=speaker)
         except KeyboardInterrupt:
             print()
             return
-        print(f"you> {heard}")
-        if heard.lower().strip(" .") in ("quit", "exit", "goodbye"):
-            speaker.say("Goodbye.")
-            return
-        if heard.lower().strip(" .") in ("reset", "clear conversation"):
-            assistant.reset()
-            speaker.say("Conversation cleared.")
-            continue
-        print("bot> ", end="", flush=True)
-        try:
-            run_turn(assistant, heard, speaker=speaker)
-        except KeyboardInterrupt:
-            print("\n[interrupted]")
         except Exception as e:
             print(f"\n[error: {e}]")
 
@@ -168,7 +185,8 @@ def main(argv: Optional[list] = None) -> int:
         context_tokens=args.ctx,
     )
     if args.voice:
-        voice_loop(assistant, Listener(args.vosk_model), Speaker(args.piper_voice))
+        voice_loop(assistant, Listener(args.vosk_model), Speaker(args.piper_voice),
+                   args.wake_word, args.awake_secs)
     elif args.prompt:
         run_turn(assistant, args.prompt)
     else:

@@ -38,7 +38,9 @@ pip install -e '.[llama,voice]'
 norwindoss --voice --piper-voice models/en_US-lessac-medium.onnx
 ```
 
-It listens, answers, and speaks each sentence as soon as it is generated. Say "quit" to exit or "reset" to clear the conversation. `--vosk-model` / `$VOSK_MODEL` and `--piper-voice` / `$PIPER_VOICE` set the paths. The offline guard stays on in voice mode.
+It sleeps using almost no CPU until you say **"Doss"**, replies "Yes?", then listens. You can also say it in one breath ("Doss, tell me a joke"). After 8 seconds of silence (`--awake-secs`) it goes back to sleep. Each reply is spoken sentence by sentence as it is generated.
+
+Voice commands while awake: "go to sleep", "reset", "quit". Add or change wake words with `--wake-word` (repeatable); by default "doss" plus near-sounds the recognizer often confuses it with (dos, dose, boss, toss). `--vosk-model` / `$VOSK_MODEL` and `--piper-voice` / `$PIPER_VOICE` set the paths. The offline guard stays on in voice mode.
 
 ## Tests
 
