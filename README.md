@@ -42,6 +42,25 @@ It sleeps using almost no CPU until you say **"Doss"**, replies "Yes?", then lis
 
 Voice commands while awake: "go to sleep", "reset", "quit". Add or change wake words with `--wake-word` (repeatable); by default "doss" plus near-sounds the recognizer often confuses it with (dos, dose, boss, toss). `--vosk-model` / `$VOSK_MODEL` and `--piper-voice` / `$PIPER_VOICE` set the paths. The offline guard stays on in voice mode.
 
+## Desktop companion (Windows)
+
+A small animated character sits on top of your windows with a speech bubble and a text box. It sleeps, perks up and listens, looks thoughtful while thinking, and moves its mouth while speaking. Drag it anywhere; right-click for the menu; Esc quits. Built with Tkinter (included with the python.org installer), so there is nothing extra to install.
+
+```bat
+norwindoss --gui                          rem typing only
+norwindoss --gui --voice --piper-voice models\en_US-lessac-medium.onnx   rem say "Doss"
+run-windows.bat                           rem double-click launcher, no console window
+```
+
+Start automatically when you log in (adds one per-user registry entry, no admin needed):
+
+```bat
+norwindoss --install-startup --voice --piper-voice C:\path\to\voice.onnx
+norwindoss --uninstall-startup
+```
+
+Any options you pass alongside `--install-startup` are saved into the login launcher. Models in `models\` are found relative to the install folder, so it works when Windows starts it from elsewhere.
+
 ## Tests
 
 ```bash

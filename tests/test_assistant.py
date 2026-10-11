@@ -117,3 +117,12 @@ class WakeTests(unittest.TestCase):
         self.assertEqual(b.q, "tell me a joke")   # wake word stripped
         self.assertEqual(l.wakes, 2)              # slept after silence, woke again
         self.assertEqual(spk.said, ["Yes?", "Ha.", "Yes?", "Goodbye."])
+
+
+class StartupTests(unittest.TestCase):
+    def test_build_command_adds_gui_and_quotes(self):
+        from norwindoss import winstartup
+        cmd = winstartup.build_command(["--voice", "--piper-voice", "C:\\My Voices\\a.onnx"])
+        self.assertIn("-m norwindoss", cmd)
+        self.assertIn("--gui", cmd)
+        self.assertIn('"C:\\My Voices\\a.onnx"', cmd)

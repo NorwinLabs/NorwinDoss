@@ -34,7 +34,7 @@ def build_parser():
     p.add_argument("--system", default=DEFAULT_SYSTEM)
     p.add_argument("--voice", action="store_true",
                    help="talk instead of type (offline Vosk speech-to-text + Piper/eSpeak TTS)")
-    p.add_argument("--vosk-model", default=os.environ.get("VOSK_MODEL", "models/vosk"),
+    p.add_argument("--vosk-model", default=os.environ.get("VOSK_MODEL") or find_path("models/vosk"),
                    help="path to an unzipped Vosk model directory")
     p.add_argument("--piper-voice", default=os.environ.get("PIPER_VOICE"),
                    help="path to a Piper .onnx voice (otherwise eSpeak NG is used)")
@@ -42,8 +42,25 @@ def build_parser():
                    help="word that wakes the assistant (repeatable; default: doss and near-sounds)")
     p.add_argument("--awake-secs", type=float, default=8.0,
                    help="silence before going back to sleep")
+    p.add_argument("--gui", action="store_true",
+                   help="show the on-screen desktop companion (add --voice for hands-free)")
+    p.add_argument("--install-startup", action="store_true",
+                   help="Windows: launch the companion automatically at login, then exit")
+    p.add_argument("--uninstall-startup", action="store_true",
+                   help="Windows: remove the login launcher, then exit")
     p.add_argument("-p", "--prompt", help="answer one prompt and exit")
     return p
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def find_path(rel: str) -> str:
+    """Resolve a relative path against the cwd first, then the install folder."""
+    for base in (Path.cwd(), ROOT):
+        if (base / rel).exists():
+            return str(base / rel)
+    return rel
 
 
 def resolve_model(args) -> str:
@@ -51,7 +68,7 @@ def resolve_model(args) -> str:
     if model:
         return model
     if args.backend == "llama-cpp":
-        found = sorted(Path("models").glob("*.gguf"))
+        found = sorted(Path(find_path("models")).glob("*.gguf"))
         if len(found) == 1:
             return str(found[0])
         raise SystemExit(
@@ -69,15 +86,15 @@ def make_backend(args):
     return LlamaCppBackend(model, args.ctx, args.threads, args.gpu_layers)
 
 
-def run_turn(assistant: Assistant, text: str, out=sys.stdout, speaker=None) -> None:
+def run_turn(assistant: Assistant, text: str, out=sys.stdout, speaker=None, on_speak=None) -> None:
     reply = assistant.ask(text)
-    for piece in reply if speaker is None else _tee(reply, speaker):
+    for piece in reply if speaker is None else _tee(reply, speaker, on_speak):
         out.write(piece)
         out.flush()
     out.write("\n")
 
 
-def _tee(reply, speaker):
+def _tee(reply, speaker, on_speak=None):
     """Yield text chunks unchanged, speaking each finished sentence along the way."""
     buf = ""
     for piece in reply:
@@ -87,23 +104,29 @@ def _tee(reply, speaker):
         # Everything but the trailing fragment is complete.
         if len(sentences) > 1:
             for s in sentences[:-1]:
+                (on_speak or (lambda: None))()
                 speaker.say(s)
             buf = sentences[-1]
     if buf.strip():
+        (on_speak or (lambda: None))()
         speaker.say(buf.strip())
 
 
-def voice_loop(assistant: Assistant, listener, speaker, wake_words=None, awake_secs=8.0) -> None:
+def voice_loop(assistant: Assistant, listener, speaker, wake_words=None, awake_secs=8.0,
+               on_state=lambda state: None, out=None, stop=lambda: False) -> None:
     """Sleep until a wake word, then hold a conversation until `awake_secs` of silence."""
     wake_words = wake_words or list(DEFAULT_WAKE_WORDS)
     print(f"NorwinDoss voice mode (offline). Say '{wake_words[0]}' to wake me. Ctrl+C exits.")
-    while True:
+    while not stop():
         try:
             print("\n[sleeping... say the wake word]")
+            on_state("sleeping")
             listener.wait_for_wake(wake_words)
+            on_state("speaking")
             speaker.say("Yes?")
-            while True:
+            while not stop():
                 print("[listening...]")
+                on_state("listening")
                 heard = listener.listen(timeout=awake_secs)
                 if heard is None:
                     break  # silence: back to sleep
@@ -124,7 +147,9 @@ def voice_loop(assistant: Assistant, listener, speaker, wake_words=None, awake_s
                     speaker.say("Conversation cleared.")
                     continue
                 print("bot> ", end="", flush=True)
-                run_turn(assistant, heard, speaker=speaker)
+                on_state("thinking")
+                run_turn(assistant, heard, out=out or sys.stdout, speaker=speaker,
+                         on_speak=lambda: on_state("speaking"))
         except KeyboardInterrupt:
             print()
             return
@@ -175,7 +200,15 @@ def repl(assistant: Assistant) -> None:
 
 
 def main(argv: Optional[list] = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
     args = build_parser().parse_args(argv)
+    if args.install_startup or args.uninstall_startup:
+        from . import winstartup
+        if args.install_startup:
+            winstartup.install([a for a in argv if a != "--install-startup"])
+        else:
+            winstartup.uninstall()
+        return 0
     offline.install()  # nothing below can reach beyond this machine
     assistant = Assistant(
         make_backend(args),
@@ -184,6 +217,9 @@ def main(argv: Optional[list] = None) -> int:
         max_tokens=args.max_tokens,
         context_tokens=args.ctx,
     )
+    if args.gui:
+        from .app import run_gui
+        return run_gui(args, assistant)
     if args.voice:
         voice_loop(assistant, Listener(args.vosk_model), Speaker(args.piper_voice),
                    args.wake_word, args.awake_secs)
