@@ -1,0 +1,25 @@
+name: Build Windows exe
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run tests
+        run: python -m unittest discover tests
+      - name: Build
+        shell: cmd
+        run: build_exe.bat
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path dist\NorwinDoss -DestinationPath NorwinDoss-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NorwinDoss-windows
+          path: NorwinDoss-windows.zip

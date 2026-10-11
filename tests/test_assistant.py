@@ -126,3 +126,22 @@ class StartupTests(unittest.TestCase):
         self.assertIn("-m norwindoss", cmd)
         self.assertIn("--gui", cmd)
         self.assertIn('"C:\\My Voices\\a.onnx"', cmd)
+
+
+class SettingsTests(unittest.TestCase):
+    def test_roundtrip_and_argv(self):
+        import tempfile
+        from pathlib import Path
+        from norwindoss.settings import Settings
+        from norwindoss.cli import build_parser
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "s.json"
+            s = Settings(model="m.gguf", voice=True, wake_word="doss, hey computer", ctx=2048)
+            s.save(p)
+            self.assertEqual(Settings.load(p), s)
+            args = build_parser().parse_args(s.to_argv())
+            self.assertTrue(args.gui and args.voice)
+            self.assertEqual(args.wake_word, ["doss", "hey", "computer"])
+            self.assertEqual((args.model, args.ctx), ("m.gguf", 2048))
+            self.assertEqual(Settings.load(Path(d) / "missing.json"), Settings())

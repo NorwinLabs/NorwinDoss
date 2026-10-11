@@ -26,24 +26,27 @@ def build_command(args) -> str:
 
 
 def install(args) -> None:
+    install_command(build_command(args))
+
+
+def install_command(cmd: str) -> None:
     if sys.platform != "win32":
-        raise SystemExit("--install-startup only works on Windows.")
+        raise SystemExit("Start-at-login only works on Windows.")
     import winreg
 
-    cmd = build_command(args)
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, KEY, 0, winreg.KEY_SET_VALUE) as k:
         winreg.SetValueEx(k, NAME, 0, winreg.REG_SZ, cmd)
     print(f"NorwinDoss will start at login:\n  {cmd}")
 
 
-def uninstall() -> None:
+def uninstall(quiet: bool = False) -> None:
     if sys.platform != "win32":
-        raise SystemExit("--uninstall-startup only works on Windows.")
+        raise SystemExit("Start-at-login only works on Windows.")
     import winreg
 
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, KEY, 0, winreg.KEY_SET_VALUE) as k:
             winreg.DeleteValue(k, NAME)
-        print("Removed NorwinDoss from startup.")
+        quiet or print("Removed NorwinDoss from startup.")
     except FileNotFoundError:
-        print("NorwinDoss was not set to start at login.")
+        quiet or print("NorwinDoss was not set to start at login.")

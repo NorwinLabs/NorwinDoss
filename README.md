@@ -61,6 +61,17 @@ norwindoss --uninstall-startup
 
 Any options you pass alongside `--install-startup` are saved into the login launcher. Models in `models\` are found relative to the install folder, so it works when Windows starts it from elsewhere.
 
+## NorwinDoss.exe (settings window + on/off switch)
+
+`NorwinDoss.exe` opens a settings window with a **Turn agent ON/OFF** button and tabs for the model (engine, GGUF file, context, creativity, GPU layers), voice (wake words, Vosk/Piper paths), and general options (start with Windows, start the agent when the app opens, personality). Settings are saved to `%APPDATA%\NorwinDoss\settings.json`. Turning the agent on shows the desktop companion; the agent keeps running if you close the settings window, and reopening the exe shows its state.
+
+Get the exe either way:
+
+- **Build locally on Windows:** run `build_exe.bat`, then use `dist\NorwinDoss\NorwinDoss.exe`. Copy your `.gguf` into `dist\NorwinDoss\models` (or browse to it in Settings).
+- **Build on GitHub:** Actions tab -> "Build Windows exe" -> Run workflow, then download the `NorwinDoss-windows` artifact.
+
+Without the exe: `python -m norwindoss.launcher`.
+
 ## Tests
 
 ```bash

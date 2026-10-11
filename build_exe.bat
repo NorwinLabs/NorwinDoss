@@ -1,0 +1,10 @@
+@echo off
+rem Builds dist\NorwinDoss\NorwinDoss.exe  (run from this folder, Python 3.10-3.12 on Windows)
+python -m pip install --upgrade pip pyinstaller || exit /b 1
+python -m pip install -e ".[llama,voice]" || exit /b 1
+python -m PyInstaller --noconfirm --windowed --name NorwinDoss ^
+  --collect-all llama_cpp --collect-all vosk --collect-all sounddevice --collect-all piper ^
+  norwindoss_app.py || exit /b 1
+if not exist dist\NorwinDoss\models mkdir dist\NorwinDoss\models
+echo.
+echo Done: dist\NorwinDoss\NorwinDoss.exe  (copy your .gguf model into dist\NorwinDoss\models)
