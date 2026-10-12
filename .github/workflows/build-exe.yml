@@ -2,7 +2,11 @@ name: Build Windows exe
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*"]
+concurrency:
+  group: build-exe-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: windows-latest
@@ -23,3 +27,4 @@ jobs:
         with:
           name: NorwinDoss-windows
           path: NorwinDoss-windows.zip
+          retention-days: 30
