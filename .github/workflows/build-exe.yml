@@ -1,8 +1,11 @@
-name: Build Windows exe
+name: Build and release
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*"]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -13,6 +16,12 @@ jobs:
           python-version: "3.12"
       - name: Run tests
         run: python -m unittest discover tests
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = python -c "import norwindoss; print(norwindoss.__version__)"
+          "version=$v" >> $env:GITHUB_OUTPUT
       - name: Build
         shell: cmd
         run: build_exe.bat
@@ -23,3 +32,15 @@ jobs:
         with:
           name: NorwinDoss-windows
           path: NorwinDoss-windows.zip
+      # A release is cut automatically whenever the version in norwindoss/__init__.py
+      # is bumped on main (or a v* tag is pushed) and that release doesn't exist yet.
+      - name: Publish release
+        if: github.event_name != 'workflow_dispatch'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v${{ steps.ver.outputs.version }}"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) { Write-Host "$tag already released"; exit 0 }
+          gh release create $tag NorwinDoss-windows.zip --target ${{ github.sha }} --title "NorwinDoss $tag" --generate-notes

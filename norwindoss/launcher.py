@@ -4,9 +4,12 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
+from . import __version__, updater
 from . import settings as S
 from .settings import Settings
 
@@ -112,13 +115,17 @@ class SettingsWindow(tk.Tk):
 
         bot = ttk.Frame(self)
         bot.pack(fill="x", **pad)
-        ttk.Label(bot, text="Runs fully offline.", foreground="#666").pack(side="left")
+        ttk.Label(bot, text=f"v{__version__}", foreground="#666").pack(side="left")
+        ttk.Button(bot, text="Check for updates", command=lambda: self.check_updates(True)).pack(
+            side="left", padx=8)
         ttk.Button(bot, text="Save", command=self.save).pack(side="right")
         ttk.Button(bot, text="Save & Restart agent", command=self.save_restart).pack(side="right", padx=6)
 
         self.refresh()
         if self.s.auto_start_agent and not running_pid():
             self.after(300, self.on_toggle)
+        if self.s.check_updates:
+            self.after(1500, lambda: self.check_updates(False))
 
     # ---- form helpers ----------------------------------------------------
     def _row(self, parent, label, key, kind="str", browse=None, choices=None):
@@ -176,6 +183,7 @@ class SettingsWindow(tk.Tk):
         nb.add(f, text="General")
         self._row(f, "Start with Windows", "start_at_login", "bool")
         self._row(f, "Start agent when this app opens", "auto_start_agent", "bool")
+        self._row(f, "Check for updates on open", "check_updates", "bool")
         self._row(f, "Personality (system prompt)", "system")
 
     # ---- actions ----------------------------------------------------------
@@ -224,6 +232,28 @@ class SettingsWindow(tk.Tk):
                 return
             start_agent()
         self.after(600, self.refresh)
+
+    def check_updates(self, manual: bool):
+        """Look for a newer release in the background; only speak up if it matters."""
+        def work():
+            try:
+                result, err = updater.check(), None
+            except (OSError, ValueError) as e:
+                result, err = None, e
+            self.after(0, lambda: self._update_result(result, err, manual))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_result(self, up, err, manual: bool):
+        if up:
+            if messagebox.askyesno("Update available",
+                                   f"NorwinDoss {up.version} is available (you have {__version__}).\n\n"
+                                   "Open the download page?"):
+                webbrowser.open(up.url)
+        elif manual:
+            if err:
+                messagebox.showerror("Update check failed", f"Couldn't reach GitHub:\n{err}")
+            else:
+                messagebox.showinfo("Up to date", f"You're on the latest version (v{__version__}).")
 
     def refresh(self):
         on = running_pid() is not None

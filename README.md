@@ -68,7 +68,9 @@ Any options you pass alongside `--install-startup` are saved into the login laun
 Get the exe either way:
 
 - **Build locally on Windows:** run `build_exe.bat`, then use `dist\NorwinDoss\NorwinDoss.exe`. Copy your `.gguf` into `dist\NorwinDoss\models` (or browse to it in Settings).
-- **Build on GitHub:** Actions tab -> "Build Windows exe" -> Run workflow, then download the `NorwinDoss-windows` artifact.
+- **Download a release:** grab `NorwinDoss-windows.zip` from the [Releases page](https://github.com/NorwinLabs/NorwinDoss/releases/latest).
+- **Releases are automatic:** bump `__version__` in `norwindoss/__init__.py` and push to `main`; GitHub Actions runs the tests, builds the exe and publishes release `v<version>` (skipped if it already exists).
+- **Updates:** the settings window checks GitHub for a newer release when it opens (toggle in Settings -> General) and has a **Check for updates** button. This is the only network access in the app.
 
 Without the exe: `python -m norwindoss.launcher`.
 

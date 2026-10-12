@@ -36,6 +36,7 @@ class Settings:
     system: str = ""
     start_at_login: bool = False
     auto_start_agent: bool = False    # launch the agent when the app opens
+    check_updates: bool = True        # look for a new release when the app opens
 
     @classmethod
     def load(cls, path: Path = None) -> "Settings":
