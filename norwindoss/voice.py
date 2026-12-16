@@ -159,6 +159,27 @@ class Listener:
                     return None
 
 
+_POLITE_START = ("can you ", "could you ", "would you ", "will you ", "please ", "can you please ",
+                 "could you please ", "i want you to ", "i'd like you to ")
+_POLITE_END = (" please", " a little bit", " a little", " a bit", " for me", " now")
+
+
+def command_key(heard: str) -> str:
+    """A spoken request reduced to its command phrase: "could you talk a bit faster
+    please" -> "talk faster". Only trims politeness around the edges."""
+    cmd = " ".join(heard.lower().replace(",", " ").split()).strip(" .!?")
+    changed = True
+    while changed:
+        changed = False
+        for p in sorted(_POLITE_START, key=len, reverse=True):
+            if cmd.startswith(p):
+                cmd, changed = cmd[len(p):], True
+        for p in sorted(_POLITE_END, key=len, reverse=True):
+            if cmd.endswith(p):
+                cmd, changed = cmd[:-len(p)], True
+    return cmd.replace(" a bit ", " ").replace(" a little ", " ").strip()
+
+
 class Speaker:
     """Text -> speech. Tries, in order:
 
@@ -166,18 +187,29 @@ class Speaker:
     2. the `piper` command line,
     3. eSpeak NG,
     4. Windows' built-in voice (always there on Windows, so Doss can always talk).
+
+    `voice` is a Piper .onnx path or "windows:<name>" for a built-in Windows voice.
+    speed (1 = normal), pitch (1 = natural; Piper voices only) and volume (1 = normal)
+    can be changed at any time with `tune`.
     """
 
-    def __init__(self, piper_voice: Optional[str] = None):
-        self.piper_voice = piper_voice
+    def __init__(self, voice: Optional[str] = None, speed: float = 1.0, pitch: float = 1.0,
+                 volume: float = 1.0):
+        from . import voices as V
+        self.piper_voice = voice
         self._voice = None   # in-process PiperVoice
         self._sapi = None    # Windows speech process
         self.engine = ""
-        if piper_voice and not Path(piper_voice).is_file():
-            piper_voice = None  # a stale path shouldn't stop Doss from talking
-        if piper_voice:
+        self.speed, self.pitch, self.volume = 1.0, 1.0, 1.0
+        if V.is_windows(voice or "") and sys.platform == "win32":
+            self._sapi = _WindowsVoice(V.windows_name(voice))
+            self.engine = "windows"
+            voice = None
+        if voice and not Path(voice).is_file():
+            voice = None  # a stale path shouldn't stop Doss from talking
+        if voice:
             try:
-                self._voice = _load_piper(piper_voice)
+                self._voice = _load_piper(voice)
                 self.engine = "piper"
             except Exception:
                 if shutil.which("piper"):
@@ -192,6 +224,20 @@ class Speaker:
                 "No text-to-speech voice. Download one in Settings -> Setup, pass "
                 "--piper-voice VOICE.onnx, or install espeak-ng."
             )
+        self.tune(speed, pitch, volume)
+
+    def tune(self, speed: Optional[float] = None, pitch: Optional[float] = None,
+             volume: Optional[float] = None) -> None:
+        from . import voices as V
+        if speed is not None:
+            self.speed = V.clamp(speed, V.SPEED)
+        if pitch is not None:
+            self.pitch = V.clamp(pitch, V.PITCH)
+        if volume is not None:
+            self.volume = V.clamp(volume, V.VOLUME)
+        if self._sapi:
+            self._sapi.configure(rate=V.sapi_rate(self.speed),
+                                 volume=int(min(100, self.volume * 100)))
 
     def say(self, text: str) -> None:
         if not text.strip():
@@ -199,25 +245,46 @@ class Speaker:
         if self.engine == "piper":
             import numpy as np
             import sounddevice as sd
-            chunks = list(self._voice.synthesize(text))
+            from . import voices as V
+            try:
+                from piper_tts import SynthesisConfig
+            except ImportError:
+                from piper import SynthesisConfig
+            base = getattr(getattr(self._voice, "config", None), "length_scale", None) or 1.0
+            cfg = SynthesisConfig(length_scale=V.piper_length_scale(base, self.speed, self.pitch),
+                                  volume=self.volume)
+            chunks = list(self._voice.synthesize(text, syn_config=cfg))
             if chunks:
                 audio = np.concatenate([c.audio_float_array for c in chunks])
-                sd.play(audio, chunks[0].sample_rate)
-                sd.wait()
+                audio = np.clip(V.resample_pitch(audio, self.pitch), -1, 1).astype(np.float32)
+                play_blocking(sd, audio, chunks[0].sample_rate)
         elif self.engine == "piper-cli":
             with tempfile.TemporaryDirectory() as d:
                 out = Path(d) / "out.wav"
                 subprocess.run(
-                    ["piper", "--model", self.piper_voice, "-f", str(out)],
+                    ["piper", "--model", self.piper_voice, "-f", str(out),
+                     "--length_scale", f"{1 / self.speed:.3f}"],
                     input=text.encode(), check=True, stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
                 _play_wav(out)
         elif self.engine == "espeak":
             exe = shutil.which("espeak-ng") or shutil.which("espeak")
-            subprocess.run([exe, text], check=False)
+            subprocess.run([exe, "-s", str(int(175 * self.speed)),
+                            "-p", str(int(50 * self.pitch)), text], check=False)
         else:
             self._sapi.say(text)
+
+
+def play_blocking(sd, audio, rate: int) -> None:
+    """Play and return only once the output stream is fully closed, in this thread.
+
+    sd.play() closes its stream later on a PortAudio thread; opening the microphone
+    right after (as Doss does after speaking) could then hit a half-closed stream:
+    "Invalid stream pointer" errors or an access-violation crash.
+    """
+    with sd.OutputStream(samplerate=rate, channels=1, dtype="float32") as out:
+        out.write(audio.reshape(-1, 1))
 
 
 def _load_piper(model: str):
@@ -236,15 +303,29 @@ class _WindowsVoice:
         "Add-Type -AssemblyName System.Speech;"
         "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;"
         "while(($l=[Console]::In.ReadLine()) -ne $null){"
-        "if($l.Length){$s.Speak($l)};[Console]::Out.WriteLine('ok');[Console]::Out.Flush()}"
+        "if($l.StartsWith('#VOICE ')){try{$s.SelectVoice($l.Substring(7))}catch{}}"
+        "elseif($l.StartsWith('#RATE ')){$s.Rate=[int]$l.Substring(6)}"
+        "elseif($l.StartsWith('#VOL ')){$s.Volume=[int]$l.Substring(5)}"
+        "elseif($l.Length){$s.Speak($l)};"
+        "[Console]::Out.WriteLine('ok');[Console]::Out.Flush()}"
     )
 
-    def __init__(self):
+    def __init__(self, name: str = ""):
         self._p = None
+        self._config = {"VOICE": name} if name else {}
         try:
             self._proc()  # start now, so the first reply isn't delayed
         except OSError:
             pass
+
+    def configure(self, rate: Optional[int] = None, volume: Optional[int] = None) -> None:
+        if rate is not None:
+            self._config["RATE"] = str(int(rate))
+        if volume is not None:
+            self._config["VOL"] = str(int(volume))
+        for k in ("RATE", "VOL"):
+            if k in self._config:
+                self._line(f"#{k} {self._config[k]}")
 
     def _proc(self):
         if self._p is None or self._p.poll() is not None:
@@ -253,17 +334,24 @@ class _WindowsVoice:
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 creationflags=0x08000000,  # no console window
             )
+            for k, v in self._config.items():  # a new process: re-apply voice/rate/volume
+                self._p.stdin.write(f"#{k} {v}\n".encode("utf-8"))
+                self._p.stdin.flush()
+                self._p.stdout.readline()
         return self._p
 
-    def say(self, text: str) -> None:
+    def _line(self, line: str) -> None:
         p = self._proc()
-        line = " ".join(text.split()) + "\n"
         try:
-            p.stdin.write(line.encode("utf-8"))
+            p.stdin.write((line + "\n").encode("utf-8"))
             p.stdin.flush()
-            p.stdout.readline()  # wait until it has finished speaking
+            p.stdout.readline()  # 'ok' once done (speaking waits until finished)
         except OSError:
             self._p = None
+
+    def say(self, text: str) -> None:
+        # Lines starting with '#' are settings commands to the speech process.
+        self._line(" ".join(text.split()).lstrip("#").strip())
 
 
 def _play_wav(path: Path) -> None:
@@ -273,5 +361,4 @@ def _play_wav(path: Path) -> None:
     with wave.open(str(path), "rb") as w:
         rate = w.getframerate()
         audio = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
-    sd.play(audio, rate)
-    sd.wait()
+    play_blocking(sd, audio.astype(np.float32) / 32768, rate)

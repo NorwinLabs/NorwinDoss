@@ -40,11 +40,19 @@ norwindoss --voice --piper-voice models/en_US-lessac-medium.onnx
 
 It sleeps using almost no CPU until you say **"Hey Doss"** (plain "Doss" works too), replies "Yes?", then listens. You can also say it in one breath ("Hey Doss, tell me a joke"). After 8 seconds of silence (`--awake-secs`) it goes back to sleep. Each reply is spoken sentence by sentence as it is generated.
 
+### Choosing Doss's voice
+
+Settings -> **Voice** has a voice picker with 14 natural Piper voices (American and British, male and female, including "Alan", a British butler-style voice), any Piper voices you already have, and the voices built into Windows. Voices you don't have yet download once (about 60 MB). Sliders set **speed**, **pitch** (Piper voices) and **volume**, and **Preview** lets you hear it before saving. On the command line: `--piper-voice FILE.onnx` or `--piper-voice "windows:Microsoft Zira Desktop"`, plus `--voice-speed`, `--voice-pitch`, `--voice-volume`.
+
+You can also just ask: "Hey Doss, talk faster / slower / louder / quieter / deeper / higher" or "normal voice". Polite versions work too ("could you talk a bit slower, please"), and the change is saved.
+
 Voice commands while awake: "go to sleep", "reset", "quit". Add or change wake words with `--wake-word` (repeatable); by default "doss" plus near-sounds the recognizer often confuses it with (dos, dose, boss, toss). `--vosk-model` / `$VOSK_MODEL` and `--piper-voice` / `$PIPER_VOICE` set the paths. The offline guard stays on in voice mode.
 
-## Desktop companion (Windows)
+## Desktop companion (Windows): the glass island
 
-A small animated character sits on top of your windows with a speech bubble and a text box. It sleeps, perks up and listens, looks thoughtful while thinking, and moves its mouth while speaking. Drag it anywhere; right-click for the menu; Esc quits. Built with Tkinter (included with the python.org installer), so there is nothing extra to install.
+Doss lives in a liquid-glass "island" at the top of your screen. Asleep, it is a small glass notch peeking down from the top edge; hover to see it, **click it to type** a question, **right-click** for the menu. Say "Hey Doss" and it drops down on the monitor you're working on and morphs into a pill with a liquid orb that ripples with your voice and shows your words as you speak. It shimmers while thinking, grows into a card with the answer while Doss talks, keeps the answer up while it listens for a follow-up, then glides back up. Click a card to put it away.
+
+The glass is real: it bends and frosts whatever is behind it (Windows lets the island leave itself out of screen captures so it can read what's underneath), with a lit rim and a soft shadow. Every size and position is a spring, so changes flow and settle. Needs `pip install -e ".[ui]"` (numpy and Pillow; included in the exe). Turn it off with `--no-overlay` or Settings -> Voice for a plain chat window instead. Because the island is invisible to screen captures, set `NORWINDOSS_ISLAND_SNAPSHOTS=<folder>` to have it save what it shows in each state.
 
 ```bat
 norwindoss --gui                          rem typing only
@@ -61,10 +69,6 @@ norwindoss --uninstall-startup
 
 Any options you pass alongside `--install-startup` are saved into the login launcher. Models in `models\` are found relative to the install folder, so it works when Windows starts it from elsewhere.
 
-### Listening HUD
-
-When DOSS wakes up in the desktop companion, a HUD slides down from the top of the screen: a spinning "arc reactor" orb whose core pulses with your voice, what DOSS is doing (listening / thinking / speaking), the words heard so far, and a sound meter. With several monitors it drops down on the one you're working on (where the focused window is). It slides away when DOSS goes back to sleep. It is click-through and never steals focus. Turn it off with `--no-overlay` or Settings -> Voice.
-
 ## Eye control (move the cursor with your eyes)
 
 Uses any webcam and [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) (Apache-2.0), fully offline. Download [`face_landmarker.task`](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) (about 4 MB) into `models\`, then:
@@ -77,6 +81,7 @@ norwindoss --gui --voice --eye-tracking --blink-click   rem long blink (~0.5 s) 
 
 Try eye control on its own (no chat model needed): `python -m norwindoss.eyetrack` (add `--calibrate` to redo the calibration, `--blink-click` for blink clicks).
 
+- **See what it sees:** right-click Doss -> **Eye tracking view**, or say *"Hey Doss, show my eyes"*, or run `python -m norwindoss.eyeview`. It shows your webcam (mirrored) with the 478-point face mesh, eye outlines, irises and gaze arrows drawn on, gauges for eye and head movement, and a live map of your monitors with where the tracker thinks you're looking (and where the cursor is). The camera runs while the view is open.
 - **Ctrl+Alt+E** turns eye control on and off from anywhere, or say *"Hey Doss, track my eyes"* / *"stop eye tracking"* / *"calibrate"*, or right-click Doss.
 - The first time, a calibration runs: follow each dot with your eyes (Esc cancels). With multiple monitors the dot visits every screen (9 dots each for one or two monitors, 5 each for three or more), and the cursor can then move across all of them. Mixed display scaling (e.g. 150% laptop + 125% monitors) is handled: gaze is learned in real pixels, so screens line up as they physically sit. It is saved in `%APPDATA%\NorwinDoss\eye_calibration.json`; recalibrate if you move the camera or your seat. Plugging in, removing or rearranging a monitor asks for a fresh calibration automatically.
 - The cursor is smoothed and holds still inside a small dead zone. Move the real mouse and eye control pauses for a moment so you can always take over.
@@ -84,7 +89,7 @@ Try eye control on its own (no chat model needed): `python -m norwindoss.eyetrac
 
 ## NorwinDoss.exe (settings window + on/off switch)
 
-`NorwinDoss.exe` opens a settings window with a **Turn agent ON/OFF** button and tabs for setup (model downloads), the model (engine, GGUF file, context, creativity, GPU layers), voice (wake name, Vosk/Piper paths, listening HUD), eyes (eye control, blink click, webcam, face model), and general options (start with Windows, start the agent when the app opens, personality). Settings are saved to `%APPDATA%\NorwinDoss\settings.json`. Turning the agent on shows the desktop companion; the agent keeps running if you close the settings window, and reopening the exe shows its state. Right-click Doss -> **Settings, setup & updates...** opens this window from the companion.
+`NorwinDoss.exe` opens a settings window with a **Turn agent ON/OFF** button and tabs for setup (model downloads), the model (engine, GGUF file, context, creativity, GPU layers), voice (wake name, Vosk/Piper paths, glass island), eyes (eye control, blink click, webcam, face model), and general options (start with Windows, start the agent when the app opens, personality). Settings are saved to `%APPDATA%\NorwinDoss\settings.json`. Turning the agent on shows Doss's glass island; the agent keeps running if you close the settings window, and reopening the exe shows its state. Right-click Doss -> **Settings, setup & updates...** opens this window from the companion.
 
 ### Setup (first run)
 

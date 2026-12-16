@@ -192,7 +192,7 @@ class SettingsWindow(tk.Tk):
     def _row(self, parent, label, key, kind="str", browse=None, choices=None):
         row = ttk.Frame(parent)
         row.pack(fill="x", pady=3)
-        ttk.Label(row, text=label, width=22).pack(side="left")
+        ttk.Label(row, text=label, width=26).pack(side="left")
         val = getattr(self.s, key)
         if kind == "bool":
             var = tk.BooleanVar(value=val)
@@ -302,6 +302,8 @@ class SettingsWindow(tk.Tk):
     def _installed(self, spec, path):
         if spec.setting and spec.setting in self.v:
             self.v[spec.setting][0].set(str(path))
+            if spec.setting == "piper_voice" and hasattr(self, "voice_box"):
+                self._fill_voices()
         self.save()
         self._refresh_models()
 
@@ -335,16 +337,163 @@ class SettingsWindow(tk.Tk):
         self._row(f, "GPU layers", "gpu_layers", "int")
 
     def _tab_voice(self, nb):
+        from . import voices as V
         f = ttk.Frame(nb, padding=10)
         nb.add(f, text="Voice")
         self._row(f, "Enable voice", "voice", "bool")
         self._row(f, "Wake name (\"Hey ...\")", "wake_word")
-        self._row(f, "Show listening HUD", "overlay", "bool")
+        self._row(f, "Glass island (top of screen)", "overlay", "bool")
+
+        ttk.Separator(f).pack(fill="x", pady=8)
+        ttk.Label(f, text="How Doss sounds", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        row = ttk.Frame(f)
+        row.pack(fill="x", pady=3)
+        ttk.Label(row, text="Voice", width=26).pack(side="left")
+        choice = tk.StringVar(value=self.s.piper_voice)
+        self.v["piper_voice"] = (choice, "str")
+        shown = tk.StringVar()
+        self.voice_box = ttk.Combobox(row, textvariable=shown, state="readonly", width=46)
+        self.voice_box.pack(side="left")
+        ttk.Button(row, text="Browse...", width=9, command=self._browse_voice).pack(side="left", padx=4)
+        self._voice_choice, self._voice_shown = choice, shown
+        self.voice_box.bind("<<ComboboxSelected>>", lambda e: self._voice_picked())
+        self._fill_voices()
+
+        def slider(label, key, lo_hi, fmt):
+            r = ttk.Frame(f)
+            r.pack(fill="x", pady=2)
+            ttk.Label(r, text=label, width=26).pack(side="left")
+            var = tk.DoubleVar(value=V.clamp(getattr(self.s, key), lo_hi))
+            text = ttk.Label(r, width=7)
+            ttk.Scale(r, from_=lo_hi[0], to=lo_hi[1], variable=var, length=300,
+                      command=lambda _v: text.config(text=fmt(var.get()))).pack(side="left")
+            text.pack(side="left", padx=6)
+            text.config(text=fmt(var.get()))
+            ttk.Button(r, text="Reset", width=6,
+                       command=lambda: (var.set(1.0), text.config(text=fmt(1.0)))).pack(side="left")
+            self.v[key] = (var, "float")
+
+        slider("Speed", "voice_speed", V.SPEED, lambda x: f"{x:.2f}x")
+        slider("Pitch (Piper voices)", "voice_pitch", V.PITCH, lambda x: f"{x:.2f}")
+        slider("Volume", "voice_volume", V.VOLUME, lambda x: f"{x * 100:.0f}%")
+
+        row = ttk.Frame(f)
+        row.pack(fill="x", pady=(8, 2))
+        self.preview_btn = ttk.Button(row, text="\u25b6  Preview", command=self.preview_voice)
+        self.preview_btn.pack(side="left")
+        self.voice_note = ttk.Label(row, foreground="#555")
+        self.voice_note.pack(side="left", padx=10)
+        ttk.Label(f, foreground="#666", justify="left", text=(
+            "Voices marked 'download' are fetched once (about 60 MB) when you preview or save.\n"
+            "Changes reach Doss after Save & Restart agent. You can also say \"Hey Doss, talk "
+            "faster / slower / louder / quieter / deeper\".")).pack(anchor="w", pady=(6, 0))
+
+        ttk.Separator(f).pack(fill="x", pady=8)
         self._row(f, "Vosk speech model folder", "vosk_model", browse="dir")
-        self._row(f, "Piper voice (.onnx)", "piper_voice", browse=[("Piper voice", "*.onnx"), ("All", "*.*")])
         self._row(f, "Sleep after (seconds)", "awake_secs", "float")
-        ttk.Label(f, text="Leave a path blank to use the models folder / eSpeak.",
-                  foreground="#666").pack(anchor="w", pady=(6, 0))
+
+    # ---- voice picker ----------------------------------------------------
+    def _fill_voices(self):
+        from . import voices as V
+        self._voice_opts = V.options()
+        labels = [o.label for o in self._voice_opts]
+        cur = self._voice_choice.get()
+        match = None
+        for o in self._voice_opts:
+            if cur and (o.choice == cur or (not V.is_windows(cur) and o.spec and
+                                             o.spec.file_name == os.path.basename(cur))):
+                match = o
+                break
+        if match is None and cur:  # a custom file someone browsed to
+            labels.insert(0, V.describe(cur))
+            self._voice_opts.insert(0, V.VoiceOption(cur, V.describe(cur), True))
+            match = self._voice_opts[0]
+        if match is None and self._voice_opts:
+            match = self._voice_opts[0]
+            self._voice_choice.set(match.choice)
+        self.voice_box.config(values=labels)
+        if match:
+            self._voice_shown.set(match.label)
+
+    def _voice_picked(self):
+        i = self.voice_box.current()
+        if 0 <= i < len(self._voice_opts):
+            self._voice_choice.set(self._voice_opts[i].choice)
+            self.voice_note.config(text="")
+
+    def _browse_voice(self):
+        path = filedialog.askopenfilename(filetypes=[("Piper voice", "*.onnx"), ("All", "*.*")])
+        if path:
+            self._voice_choice.set(path)
+            self._fill_voices()
+
+    def _voice_ready(self, on_ready):
+        """Download the picked voice if it isn't on this PC yet, then call on_ready()."""
+        from . import voices as V
+        choice = self._voice_choice.get()
+        if not choice or V.is_windows(choice) or os.path.isfile(choice):
+            on_ready()
+            return
+        found = V.find_piper_file(os.path.basename(choice))
+        if found:
+            self._voice_choice.set(str(found))
+            on_ready()
+            return
+        self.preview_btn.config(state="disabled")
+        cancel = threading.Event()
+
+        def prog(d, t):
+            self.after(0, lambda: self.voice_note.config(text=f"Downloading voice... {d // 10}%"))
+
+        def work():
+            try:
+                p = V.ensure_installed(choice, prog, cancel.is_set)
+                err = None
+            except Exception as e:
+                p, err = None, e
+
+            def done():
+                self.preview_btn.config(state="normal")
+                if err is not None:
+                    self.voice_note.config(text=f"Couldn't download the voice: {err}")
+                    return
+                self._voice_choice.set(p)
+                self._fill_voices()
+                self.voice_note.config(text="Voice downloaded.")
+                on_ready()
+            self.after(0, done)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def preview_voice(self):
+        def speak():
+            from .voice import Speaker
+            choice = self._voice_choice.get()
+            speed, pitch, volume = (float(self.v[k][0].get()) for k in
+                                    ("voice_speed", "voice_pitch", "voice_volume"))
+            self.preview_btn.config(state="disabled")
+            self.voice_note.config(text="Speaking...")
+
+            def work():
+                from . import voices as V
+                try:
+                    key = choice
+                    sp = self._preview_speakers.get(key)
+                    if sp is None:
+                        sp = self._preview_speakers[key] = Speaker(choice or None)
+                    sp.tune(speed, pitch, volume)
+                    sp.say(V.PREVIEW_TEXT)
+                    msg = "" if sp.engine in ("piper", "windows") else f"(using {sp.engine})"
+                except BaseException as e:  # SystemExit when no engine at all
+                    msg = f"Couldn't speak: {e}"
+                self.after(0, lambda: (self.preview_btn.config(state="normal"),
+                                       self.voice_note.config(text=msg)))
+
+            threading.Thread(target=work, daemon=True).start()
+
+        if not hasattr(self, "_preview_speakers"):
+            self._preview_speakers = {}
+        self._voice_ready(speak)
 
     def _tab_eyes(self, nb):
         f = ttk.Frame(nb, padding=10)
@@ -380,7 +529,15 @@ class SettingsWindow(tk.Tk):
             setattr(s, key, val)
         return s
 
-    def save(self) -> bool:
+    def save(self, then=None) -> bool:
+        from . import voices as V
+        choice = self.v["piper_voice"][0].get() if "piper_voice" in self.v else ""
+        if choice and not V.is_windows(choice) and not os.path.isfile(choice):
+            found = V.find_piper_file(os.path.basename(choice))
+            if not found:  # picked a voice that isn't downloaded yet: fetch it, then save
+                self._voice_ready(lambda: self.save() and then and then())
+                return False
+            self.v["piper_voice"][0].set(str(found))
         try:
             s = self.collect()
         except ValueError as e:
@@ -401,10 +558,13 @@ class SettingsWindow(tk.Tk):
             winstartup.uninstall(quiet=True)
 
     def save_restart(self):
-        if self.save():
-            stop_agent()
-            start_agent()
-            self.after(500, self.refresh)
+        if self.save(then=self._restart_agent):
+            self._restart_agent()
+
+    def _restart_agent(self):
+        stop_agent()
+        start_agent()
+        self.after(500, self.refresh)
 
     def on_toggle(self):
         if running_pid():
@@ -475,9 +635,10 @@ class SettingsWindow(tk.Tk):
             try:
                 new_root = updater.prepare(up, prog, cancel.is_set)
             except Exception as e:
+                err = e  # `e` is unbound once this block ends; the lambda runs later
                 self.after(0, lambda: (win.destroy(), messagebox.showerror(
-                    "Update failed", "Update cancelled." if isinstance(e, InterruptedError)
-                    else f"Couldn't install the update:\n{e}")))
+                    "Update failed", "Update cancelled." if isinstance(err, InterruptedError)
+                    else f"Couldn't install the update:\n{err}")))
                 return
             self.after(0, lambda: self._finish_update(new_root))
 

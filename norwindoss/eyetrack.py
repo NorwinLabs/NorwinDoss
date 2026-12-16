@@ -305,6 +305,8 @@ class EyeTracker:
         self.features: Optional[List[float]] = None
         self.feature_time = 0.0
         self.eyes_closed = False
+        self.viewers = 0           # open eye-tracking views (camera runs for them too)
+        self.snapshot: Optional[dict] = None  # latest analysed frame, for the view
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
 
@@ -343,12 +345,18 @@ class EyeTracker:
         self.calibrating = bool(on)
         self._update_camera()
 
+    def add_viewer(self, delta: int) -> None:
+        """An eye-tracking view opened (+1) or closed (-1)."""
+        self.viewers = max(0, self.viewers + delta)
+        self._update_camera()
+
     def shutdown(self) -> None:
         self.enabled = self.calibrating = False
+        self.viewers = 0
         self._update_camera()
 
     def _update_camera(self):
-        want = self.enabled or self.calibrating
+        want = self.enabled or self.calibrating or self.viewers > 0
         th = self._thread
         alive = th is not None and th.is_alive()
         if not want:
@@ -374,6 +382,15 @@ class EyeTracker:
                 self.on_status(f"Eye tracking stopped: {e}")
         finally:
             self.features = None
+            self.snapshot = None
+
+    def _publish(self, rgb, pts, closed, features, gaze, fps):
+        """Hand the latest frame and what we found in it to the eye-tracking view."""
+        if self.viewers:
+            self.snapshot = {"rgb": rgb, "points": pts, "closed": closed, "features": features,
+                             "gaze": gaze, "fps": fps, "time": time.monotonic(),
+                             "enabled": self.enabled, "calibrated": self.mapper is not None,
+                             "monitors": list(self.monitors)}
 
     def _loop(self, stop):
         import cv2
@@ -398,6 +415,8 @@ class EyeTracker:
         last_phys = None          # ... and the same spot in physical pixels
         paused_until = 0.0
         last_ts = 0
+        fps, frame_at = 0.0, time.monotonic()
+        vx, vy = OneEuro(), OneEuro()  # smoothing for the view's gaze dot
         try:
             with vision.FaceLandmarker.create_from_options(opts) as lm:
                 while not stop.is_set():
@@ -408,10 +427,13 @@ class EyeTracker:
                     now = time.monotonic()
                     ts = max(int(now * 1000), last_ts + 1)
                     last_ts = ts
+                    fps = 0.9 * fps + 0.1 / max(now - frame_at, 1e-3)
+                    frame_at = now
                     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                     res = lm.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts)
                     if not res.face_landmarks:
                         self.features = None
+                        self._publish(rgb, None, False, None, None, fps)
                         continue
                     h, w = frame.shape[:2]
                     pts = [(p.x * w, p.y * h) for p in res.face_landmarks[0]]
@@ -420,9 +442,16 @@ class EyeTracker:
                     if self.blink_click and self.enabled and blinker.update(closed, now):
                         click()
                     if closed:
+                        self._publish(rgb, pts, True, None, None, fps)
                         continue  # iris position is meaningless mid-blink
                     f = gaze_features(pts)
                     self.features, self.feature_time = f, now
+                    if self.viewers:
+                        gaze = None
+                        if self.mapper:
+                            px, py = self.mapper.predict(f)
+                            gaze = (vx(px, now), vy(py, now))
+                        self._publish(rgb, pts, False, f, gaze, fps)
                     if not (self.enabled and self.mapper) or self.calibrating:
                         continue
                     # Gaze is predicted and smoothed in physical pixels (true geometry),

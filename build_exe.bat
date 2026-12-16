@@ -8,8 +8,8 @@ set CMAKE_ARGS=-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGG
 set FORCE_CMAKE=1
 python -m pip install --no-binary llama-cpp-python "llama-cpp-python==0.3.38" || exit /b 1
 set CMAKE_ARGS=
-python -m pip install -e ".[voice,eyes]" --only-binary=:all: || exit /b 1
-python -m PyInstaller --noconfirm --windowed --name NorwinDoss --paths . --hidden-import norwindoss.launcher --hidden-import norwindoss.cli --hidden-import norwindoss.updater --hidden-import norwindoss.overlay --hidden-import norwindoss.eyetrack --hidden-import norwindoss.models --hidden-import norwindoss.monitors --hidden-import norwindoss.selftest ^
+python -m pip install -e ".[voice,eyes,ui]" --only-binary=:all: || exit /b 1
+python -m PyInstaller --noconfirm --windowed --name NorwinDoss --paths . --hidden-import norwindoss.launcher --hidden-import norwindoss.cli --hidden-import norwindoss.updater --hidden-import norwindoss.island --hidden-import norwindoss.win32layer --hidden-import norwindoss.eyeview --hidden-import norwindoss.voices --hidden-import PIL.ImageTk --hidden-import norwindoss.eyetrack --hidden-import norwindoss.models --hidden-import norwindoss.monitors --hidden-import norwindoss.selftest ^
   --collect-all llama_cpp --collect-all vosk --collect-all sounddevice --collect-all piper --collect-all piper_tts --collect-all mediapipe ^
   norwindoss_app.py || exit /b 1
 if not exist dist\NorwinDoss\models mkdir dist\NorwinDoss\models

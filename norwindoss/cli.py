@@ -9,7 +9,8 @@ from typing import Optional
 
 from . import offline
 from .assistant import DEFAULT_SYSTEM, Assistant
-from .voice import DEFAULT_WAKE_WORDS, Listener, Speaker, split_sentences, strip_wake
+from .voice import (DEFAULT_WAKE_WORDS, Listener, Speaker, command_key, split_sentences,
+                    strip_wake)
 from .backends import LlamaCppBackend, OllamaBackend
 
 HELP = """Commands:
@@ -38,13 +39,16 @@ def build_parser():
     p.add_argument("--vosk-model", default=os.environ.get("VOSK_MODEL") or find_path("models/vosk"),
                    help="path to an unzipped Vosk model directory")
     p.add_argument("--piper-voice", default=os.environ.get("PIPER_VOICE"),
-                   help="path to a Piper .onnx voice (otherwise eSpeak NG is used)")
+                   help="Piper .onnx voice, or windows:<name> for a built-in Windows voice")
+    p.add_argument("--voice-speed", type=float, default=1.0, help="speaking speed (0.6-1.8, 1 = normal)")
+    p.add_argument("--voice-pitch", type=float, default=1.0, help="voice pitch (0.8-1.25, Piper voices)")
+    p.add_argument("--voice-volume", type=float, default=1.0, help="voice volume (0.2-1.5)")
     p.add_argument("--wake-word", action="append",
                    help="name that wakes the assistant, said as \"Hey <name>\" (repeatable; default: doss and near-sounds)")
     p.add_argument("--awake-secs", type=float, default=8.0,
                    help="silence before going back to sleep")
-    p.add_argument("--no-overlay", action="store_true",
-                   help="don't show the listening HUD at the top of the screen")
+    p.add_argument("--no-overlay", action="store_true",  # glass island off: plain window
+                   help="no glass island at the top of the screen; use a plain chat window")
     p.add_argument("--eye-tracking", action="store_true",
                    help="GUI: move the mouse cursor with your eyes (webcam); Ctrl+Alt+E toggles")
     p.add_argument("--camera", type=int, default=0, help="webcam index for eye tracking")
@@ -155,6 +159,8 @@ def voice_loop(assistant: Assistant, listener, speaker, wake_words=None, awake_s
                     continue
                 print(f"you> {heard}")
                 cmd = heard.lower().strip(" .")
+                if cmd not in commands:
+                    cmd = command_key(heard)
                 if cmd in commands:
                     on_state("speaking")
                     speaker.say(commands[cmd]() or "Done.")
@@ -258,7 +264,8 @@ def main(argv: Optional[list] = None) -> int:
         from .app import run_gui
         return run_gui(args, assistant)
     if args.voice:
-        voice_loop(assistant, Listener(args.vosk_model), Speaker(args.piper_voice),
+        voice_loop(assistant, Listener(args.vosk_model),
+                   Speaker(args.piper_voice, args.voice_speed, args.voice_pitch, args.voice_volume),
                    args.wake_word, args.awake_secs)
     elif args.prompt:
         run_turn(assistant, args.prompt)

@@ -56,14 +56,17 @@ class Settings:
     ollama_host: str = "http://127.0.0.1:11434"
     voice: bool = True                # always listening for "Hey Doss"
     wake_word: str = "doss"
-    piper_voice: str = ""
+    piper_voice: str = ""             # Piper .onnx path, or windows:<name>
+    voice_speed: float = 1.0
+    voice_pitch: float = 1.0
+    voice_volume: float = 1.0
     vosk_model: str = ""
     ctx: int = 4096
     max_tokens: int = 512
     temperature: float = 0.7
     gpu_layers: int = 0
     awake_secs: float = 8.0
-    overlay: bool = True              # listening HUD at the top of the screen
+    overlay: bool = True              # glass island at the top (off: plain chat window)
     eye_tracking: bool = False        # move the cursor with your eyes at start
     camera: int = 0
     blink_click: bool = False
@@ -99,7 +102,9 @@ class Settings:
              "--ctx", str(self.ctx), "--max-tokens", str(self.max_tokens),
              "--temperature", str(self.temperature),
              "--gpu-layers", str(self.gpu_layers),
-             "--awake-secs", str(self.awake_secs)]
+             "--awake-secs", str(self.awake_secs),
+             "--voice-speed", str(self.voice_speed), "--voice-pitch", str(self.voice_pitch),
+             "--voice-volume", str(self.voice_volume)]
         for flag, val in (("--model", self.model), ("--piper-voice", self.piper_voice),
                           ("--vosk-model", self.vosk_model), ("--system", self.system),
                           ("--face-model", self.face_model)):

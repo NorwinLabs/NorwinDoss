@@ -5,7 +5,6 @@ from pathlib import Path
 
 from norwindoss import eyetrack as E
 from norwindoss.monitors import Monitor, layout_key, monitor_at, nearest_phys, phys_to_logical
-from norwindoss.overlay import fit_text, level_to_unit
 from norwindoss.settings import Settings
 from norwindoss.voice import heard_wake, strip_wake, wake_grammar
 
@@ -129,13 +128,7 @@ class GazeTests(unittest.TestCase):
         self.assertFalse(b.update(False, 5.0))   # eyes shut too long
 
 
-class OverlayAndSettingsTests(unittest.TestCase):
-    def test_overlay_helpers(self):
-        self.assertEqual(level_to_unit(0), 0)
-        self.assertEqual(level_to_unit(5), 1)
-        self.assertTrue(fit_text("x" * 100, 20).startswith("…"))
-        self.assertEqual(len(fit_text("x" * 100, 20)), 20)
-
+class SettingsFlagTests(unittest.TestCase):
     def test_settings_flags(self):
         s = Settings(eye_tracking=True, blink_click=True, overlay=False, camera=2,
                      face_model="m.task")

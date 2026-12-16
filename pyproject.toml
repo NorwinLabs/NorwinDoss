@@ -8,7 +8,8 @@ dependencies = []
 [project.optional-dependencies]
 llama = ["llama-cpp-python>=0.2.90"]
 voice = ["vosk", "sounddevice", "numpy", "piper-tts"]
-eyes = ["mediapipe", "opencv-python", "numpy"]
+eyes = ["mediapipe", "opencv-python", "numpy", "pillow"]
+ui = ["numpy", "pillow"]
 
 [project.scripts]
 norwindoss = "norwindoss.cli:main"
