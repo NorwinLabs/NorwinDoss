@@ -16,6 +16,19 @@ class Backend:
         return max(1, len(text) // 4)
 
 
+class SetupBackend(Backend):
+    """Stand-in when no chat model is available yet: Doss still runs and listens,
+    and explains what to set up instead of crashing at login."""
+
+    def __init__(self, problem: str):
+        self.problem = problem
+
+    def stream(self, messages, temperature, max_tokens):
+        yield ("I can hear you, but my chat model isn't set up yet. "
+               "Right-click me and choose Settings, then download one on the Setup tab. ")
+        yield f"({self.problem.splitlines()[0]})"
+
+
 class LlamaCppBackend(Backend):
     """Loads a GGUF file directly in-process via llama-cpp-python."""
 

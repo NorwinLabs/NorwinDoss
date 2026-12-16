@@ -11,7 +11,7 @@ W, H = 320, 360
 
 # state -> (status label shown under character)
 STATES = {
-    "sleeping": 'Zzz... say "Doss"',
+    "sleeping": 'Zzz... say "Hey Doss"',
     "listening": "Listening...",
     "thinking": "Thinking...",
     "speaking": "",
@@ -20,11 +20,13 @@ STATES = {
 
 
 class Companion(tk.Tk):
-    def __init__(self, on_submit, on_reset=None, on_quit=None, voice=False):
+    def __init__(self, on_submit, on_reset=None, on_quit=None, voice=False, menu_items=()):
         super().__init__()
         self.on_submit, self.on_reset, self.on_quit = on_submit, on_reset, on_quit
         self.state_name = "idle" if not voice else "sleeping"
-        self.bubble_text = "Hi! I'm Doss. Type below" + (' or say "Doss".' if voice else ".")
+        self.bubble_text = "Hi! I'm Doss. Type below" + (' or say "Hey Doss".' if voice else ".")
+        self.badge = ""              # small status line, e.g. eye control on
+        self.state_listeners = []    # called on the Tk thread with each new state
         self.t = 0
         self._q: "queue.Queue" = queue.Queue()
         self._drag = (0, 0)
@@ -48,6 +50,8 @@ class Companion(tk.Tk):
 
         self.menu = tk.Menu(self, tearoff=0)
         self.menu.add_command(label="Clear conversation", command=self._reset)
+        for label, cmd in menu_items:
+            self.menu.add_command(label=label, command=cmd)
         self.menu.add_separator()
         self.menu.add_command(label="Quit", command=self.quit_app)
         for w in (self.canvas,):
@@ -71,6 +75,9 @@ class Companion(tk.Tk):
         """Add to the speech bubble (for streaming replies)."""
         self._q.put(("append", text))
 
+    def set_badge(self, text: str):
+        self._q.put(("badge", text))
+
     def post(self, fn):
         self._q.put(("call", fn))
 
@@ -81,6 +88,10 @@ class Companion(tk.Tk):
                 kind, val = self._q.get_nowait()
                 if kind == "state":
                     self.state_name = val
+                    for fn in self.state_listeners:
+                        fn(val)
+                elif kind == "badge":
+                    self.badge = val
                 elif kind == "say":
                     self.bubble_text = val
                 elif kind == "append":
@@ -146,6 +157,9 @@ class Companion(tk.Tk):
         label = STATES.get(st, "")
         if label:
             c.create_text(cx, H - 36 - 10, text=label, font=("Segoe UI", 8), fill="#ffffff")
+        if self.badge:
+            c.create_text(14, H - 36 - 10, text=self.badge, anchor="w",
+                          font=("Segoe UI", 8, "bold"), fill="#38d9ff")
 
     def _draw_eyes(self, cx, y):
         c, t, st = self.canvas, self.t, self.state_name

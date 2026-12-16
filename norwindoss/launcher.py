@@ -5,20 +5,33 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
-from . import __version__, updater
+from . import __version__, models, updater
 from . import settings as S
 from .settings import Settings
 
 
-def agent_command() -> list:
-    """How to start the agent process: the packaged exe re-runs itself."""
+def agent_command(child: bool = False) -> list:
+    """How to start the agent: the packaged exe re-runs itself.
+
+    "--agent" is a tiny supervisor that keeps the companion ("--agent-child")
+    running, so Doss is always listening even if something crashes.
+    """
+    flag = "--agent-child" if child else "--agent"
     if getattr(sys, "frozen", False):
-        return [sys.executable, "--agent"]
-    return [sys.executable, "-m", "norwindoss.launcher", "--agent"]
+        return [sys.executable, flag]
+    return [sys.executable, "-m", "norwindoss.launcher", flag]
+
+
+def settings_command(*extra) -> list:
+    """How to open this settings window (used by the companion's menu)."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, *extra]
+    return [sys.executable, "-m", "norwindoss.launcher", *extra]
 
 
 def pid_alive(pid: int) -> bool:
@@ -72,31 +85,64 @@ def stop_agent() -> None:
         pass
 
 
-def run_agent() -> int:
-    """Entry for the agent process: run the desktop companion with saved settings."""
-    from .cli import main
+class Backoff:
+    """Restart delays for a crashing agent: quick at first, then slower.
 
+    A run that lasted a while counts as healthy and resets the delay.
+    """
+
+    def __init__(self, first=2.0, limit=60.0, healthy_after=120.0):
+        self.first, self.limit, self.healthy_after = first, limit, healthy_after
+        self.delay = first
+
+    def next(self, ran_for: float) -> float:
+        if ran_for >= self.healthy_after:
+            self.delay = self.first
+        d = self.delay
+        self.delay = min(self.delay * 2, self.limit)
+        return d
+
+
+def run_agent() -> int:
+    """Supervisor: keep the companion running until the user quits it."""
     try:
         S.PID_FILE.parent.mkdir(parents=True, exist_ok=True)
         S.PID_FILE.write_text(str(os.getpid()))
     except OSError:
         pass
+    kw = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # no console
+    backoff = Backoff()
     try:
-        return main(Settings.load().to_argv())
+        while True:
+            started = time.monotonic()
+            code = subprocess.call(agent_command(child=True), **kw)
+            if code == 0:   # the user chose Quit
+                return 0
+            time.sleep(backoff.next(time.monotonic() - started))
     finally:
         try:
-            S.PID_FILE.unlink()
+            if S.PID_FILE.read_text().strip() == str(os.getpid()):
+                S.PID_FILE.unlink()
         except OSError:
             pass
 
 
+def run_agent_child() -> int:
+    """The companion itself, with the saved settings."""
+    from .cli import main
+    return main(Settings.load().to_argv())
+
+
 class SettingsWindow(tk.Tk):
-    def __init__(self):
+    def __init__(self, check_now=False, updated_from=None):
         super().__init__()
         self.title("NorwinDoss Settings")
         self.resizable(False, False)
+        first_run = not Settings.exists()
         self.s = Settings.load()
         self.v = {}
+        self.update_info = None
+        self.busy = None  # name of a running download, if any
         pad = {"padx": 10, "pady": 4}
 
         # --- agent on/off -------------------------------------------------
@@ -109,8 +155,11 @@ class SettingsWindow(tk.Tk):
 
         nb = ttk.Notebook(self)
         nb.pack(fill="both", expand=True, **pad)
+        self.nb = nb
+        self._tab_setup(nb)
         self._tab_model(nb)
         self._tab_voice(nb)
+        self._tab_eyes(nb)
         self._tab_general(nb)
 
         bot = ttk.Frame(self)
@@ -118,14 +167,26 @@ class SettingsWindow(tk.Tk):
         ttk.Label(bot, text=f"v{__version__}", foreground="#666").pack(side="left")
         ttk.Button(bot, text="Check for updates", command=lambda: self.check_updates(True)).pack(
             side="left", padx=8)
+        self.update_btn = ttk.Button(bot, text="", command=self.install_update)
+        # shown only when an update is available
         ttk.Button(bot, text="Save", command=self.save).pack(side="right")
         ttk.Button(bot, text="Save & Restart agent", command=self.save_restart).pack(side="right", padx=6)
 
         self.refresh()
+        if first_run:  # save the always-on defaults and register start at login
+            self.s.save()
+            self._apply_login(self.s)
+        if updated_from:
+            self.after(400, lambda: messagebox.showinfo(
+                "Updated", f"NorwinDoss was updated from v{updated_from} to v{__version__}."))
         if self.s.auto_start_agent and not running_pid():
             self.after(300, self.on_toggle)
-        if self.s.check_updates:
+        if check_now:
+            self.after(800, lambda: self.check_updates(True))
+        elif self.s.check_updates:
             self.after(1500, lambda: self.check_updates(False))
+        if any(models.find_installed(m, self.s) is None for m in models.CATALOG):
+            self.nb.select(0)  # something to download: start on Setup
 
     # ---- form helpers ----------------------------------------------------
     def _row(self, parent, label, key, kind="str", browse=None, choices=None):
@@ -156,6 +217,112 @@ class SettingsWindow(tk.Tk):
         if path:
             var.set(path)
 
+    def _tab_setup(self, nb):
+        f = ttk.Frame(nb, padding=10)
+        nb.add(f, text="Setup")
+        ttk.Label(f, text="Everything Doss needs runs on this PC. Download each part once:",
+                  ).pack(anchor="w", pady=(0, 6))
+        self.model_rows = {}
+        for spec in models.CATALOG:
+            row = ttk.Frame(f)
+            row.pack(fill="x", pady=3)
+            ttk.Label(row, text=spec.title, width=18, font=("Segoe UI", 9, "bold")).pack(side="left")
+            ttk.Label(row, text=spec.purpose, width=48, foreground="#555").pack(side="left")
+            btn = ttk.Button(row, width=17, command=lambda sp=spec: self.download_models([sp]))
+            btn.pack(side="right")
+            state = ttk.Label(row, width=14)
+            state.pack(side="right", padx=6)
+            self.model_rows[spec.key] = (state, btn)
+        act = ttk.Frame(f)
+        act.pack(fill="x", pady=(10, 0))
+        self.get_all = ttk.Button(act, text="Download everything missing",
+                                  command=lambda: self.download_models(None))
+        self.get_all.pack(side="left")
+        self.cancel_dl = ttk.Button(act, text="Cancel", command=self._cancel_download)
+        self.dl_bar = ttk.Progressbar(f, maximum=1000, length=560)
+        self.dl_bar.pack(fill="x", pady=(8, 2))
+        self.dl_text = ttk.Label(f, foreground="#555", text="")
+        self.dl_text.pack(anchor="w")
+        ttk.Label(f, foreground="#666", text=f"Saved in {S.models_dir()} (kept across updates)."
+                  ).pack(anchor="w", pady=(6, 0))
+        self._cancel = threading.Event()
+        self._refresh_models()
+
+    def _refresh_models(self):
+        try:
+            s = self.collect()
+        except ValueError:
+            s = self.s
+        for spec in models.CATALOG:
+            state, btn = self.model_rows[spec.key]
+            have = models.find_installed(spec, s)
+            size = f"{spec.size_mb / 1000:.1f} GB" if spec.size_mb >= 1000 else f"{spec.size_mb} MB"
+            state.config(text="Installed" if have else "Not installed",
+                         foreground="#1a8a3a" if have else "#a33")
+            btn.config(text="Re-download" if have else f"Download {size}",
+                       state="disabled" if self.busy else "normal")
+        self.get_all.config(state="disabled" if self.busy else "normal")
+
+    def download_models(self, specs):
+        if self.busy:
+            return
+        try:
+            cur = self.collect()
+        except ValueError:
+            cur = self.s
+        specs = specs or [m for m in models.CATALOG if models.find_installed(m, cur) is None]
+        if not specs:
+            self.dl_text.config(text="Everything is installed.")
+            return
+        self._cancel.clear()
+        self.busy = specs[0].title
+        self.cancel_dl.pack(side="left", padx=6)
+        self._refresh_models()
+
+        def work():
+            done = []
+            try:
+                for i, spec in enumerate(specs):
+                    self.busy = spec.title
+                    label = f"Downloading {spec.title} ({i + 1}/{len(specs)})"
+
+                    def prog(d, t, label=label):
+                        self.after(0, lambda: (self.dl_bar.config(value=d),
+                                               self.dl_text.config(text=f"{label}... {d // 10}%")))
+                    path = models.install(spec, prog, self._cancel.is_set)
+                    done.append((spec, path))
+                    self.after(0, lambda sp=spec, p=path: self._installed(sp, p))
+                err = None
+            except Exception as e:  # network, disk, cancel
+                err = e
+            self.after(0, lambda: self._downloads_finished(done, err))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _installed(self, spec, path):
+        if spec.setting and spec.setting in self.v:
+            self.v[spec.setting][0].set(str(path))
+        self.save()
+        self._refresh_models()
+
+    def _cancel_download(self):
+        self._cancel.set()
+
+    def _downloads_finished(self, done, err):
+        self.busy = None
+        self.cancel_dl.pack_forget()
+        self.dl_bar.config(value=0)
+        self._refresh_models()
+        if err:
+            msg = "Download cancelled." if isinstance(err, InterruptedError) else f"Download failed: {err}"
+            self.dl_text.config(text=msg)
+        else:
+            self.dl_text.config(text="All set. Doss is ready." if done else "")
+        if done and running_pid():  # load the new models
+            stop_agent()
+            start_agent()
+            self.after(500, self.refresh)
+
     def _tab_model(self, nb):
         f = ttk.Frame(nb, padding=10)
         nb.add(f, text="Model")
@@ -171,12 +338,26 @@ class SettingsWindow(tk.Tk):
         f = ttk.Frame(nb, padding=10)
         nb.add(f, text="Voice")
         self._row(f, "Enable voice", "voice", "bool")
-        self._row(f, "Wake word(s)", "wake_word")
+        self._row(f, "Wake name (\"Hey ...\")", "wake_word")
+        self._row(f, "Show listening HUD", "overlay", "bool")
         self._row(f, "Vosk speech model folder", "vosk_model", browse="dir")
         self._row(f, "Piper voice (.onnx)", "piper_voice", browse=[("Piper voice", "*.onnx"), ("All", "*.*")])
         self._row(f, "Sleep after (seconds)", "awake_secs", "float")
         ttk.Label(f, text="Leave a path blank to use the models folder / eSpeak.",
                   foreground="#666").pack(anchor="w", pady=(6, 0))
+
+    def _tab_eyes(self, nb):
+        f = ttk.Frame(nb, padding=10)
+        nb.add(f, text="Eyes")
+        self._row(f, "Eye control at start", "eye_tracking", "bool")
+        self._row(f, "Long blink = click", "blink_click", "bool")
+        self._row(f, "Webcam number", "camera", "int")
+        self._row(f, "Face model (.task)", "face_model",
+                  browse=[("MediaPipe model", "*.task"), ("All", "*.*")])
+        ttk.Label(f, foreground="#666", justify="left", text=(
+            "Ctrl+Alt+E turns eye control on/off. Or say \"Hey Doss, track my eyes\".\n"
+            "First use runs a 9-dot calibration; right-click Doss to redo it.\n"
+            "Leave the model blank to use models\\face_landmarker.task.")).pack(anchor="w", pady=(6, 0))
 
     def _tab_general(self, nb):
         f = ttk.Frame(nb, padding=10)
@@ -188,7 +369,8 @@ class SettingsWindow(tk.Tk):
 
     # ---- actions ----------------------------------------------------------
     def collect(self) -> Settings:
-        s = Settings()
+        from dataclasses import replace
+        s = replace(self.s)  # keep anything the form doesn't show
         for key, (var, kind) in self.v.items():
             raw = var.get()
             try:
@@ -245,15 +427,74 @@ class SettingsWindow(tk.Tk):
 
     def _update_result(self, up, err, manual: bool):
         if up:
-            if messagebox.askyesno("Update available",
-                                   f"NorwinDoss {up.version} is available (you have {__version__}).\n\n"
-                                   "Open the download page?"):
-                webbrowser.open(up.url)
+            self.update_info = up
+            self.update_btn.config(text=f"Install update v{up.version}")
+            self.update_btn.pack(side="left")
+            if updater.can_self_update():
+                question = (f"NorwinDoss {up.version} is available (you have {__version__}).\n\n"
+                            "Install it now? Doss restarts in a few seconds and keeps your "
+                            "settings and models.")
+            else:
+                question = (f"NorwinDoss {up.version} is available (you have {__version__}).\n\n"
+                            "Open the download page?")
+            if messagebox.askyesno("Update available", question):
+                self.install_update()
         elif manual:
             if err:
                 messagebox.showerror("Update check failed", f"Couldn't reach GitHub:\n{err}")
             else:
                 messagebox.showinfo("Up to date", f"You're on the latest version (v{__version__}).")
+
+    def install_update(self):
+        up = self.update_info
+        if not up:
+            return
+        if not updater.can_self_update():
+            webbrowser.open(up.url)  # running from source: update with git / pip instead
+            return
+        win = tk.Toplevel(self)
+        win.title("Updating NorwinDoss")
+        win.resizable(False, False)
+        win.transient(self)
+        win.grab_set()
+        ttk.Label(win, text=f"Downloading NorwinDoss v{up.version}...").pack(padx=16, pady=(14, 6))
+        bar = ttk.Progressbar(win, length=320, maximum=1000)
+        bar.pack(padx=16)
+        note = ttk.Label(win, text="", foreground="#555")
+        note.pack(padx=16, pady=(4, 12))
+        cancel = threading.Event()
+        ttk.Button(win, text="Cancel", command=cancel.set).pack(pady=(0, 12))
+        win.protocol("WM_DELETE_WINDOW", cancel.set)
+
+        def prog(d, t):
+            pct = int(d * 1000 / t) if t else 0
+            self.after(0, lambda: (bar.config(value=pct),
+                                   note.config(text=f"{d / 1e6:.0f} of {t / 1e6:.0f} MB")))
+
+        def work():
+            try:
+                new_root = updater.prepare(up, prog, cancel.is_set)
+            except Exception as e:
+                self.after(0, lambda: (win.destroy(), messagebox.showerror(
+                    "Update failed", "Update cancelled." if isinstance(e, InterruptedError)
+                    else f"Couldn't install the update:\n{e}")))
+                return
+            self.after(0, lambda: self._finish_update(new_root))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _finish_update(self, new_root):
+        was_on = running_pid() is not None
+        stop_agent()  # its files are about to be replaced
+        args = ["--updated", __version__] + (["--start-agent"] if was_on else [])
+        try:
+            updater.launch_swap(new_root, args)
+        except OSError as e:
+            messagebox.showerror("Update failed", f"Couldn't start the installer:\n{e}")
+            if was_on:
+                start_agent()
+            return
+        self.destroy()  # the installer waits for this process to exit
 
     def refresh(self):
         on = running_pid() is not None
@@ -265,9 +506,20 @@ class SettingsWindow(tk.Tk):
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    # --apply-update first: everything after its arguments belongs to the relaunch.
+    if "--apply-update" in argv:  # this is the new version installing itself
+        return updater.run_apply_update(argv)
+    if "--self-test" in argv:
+        from . import selftest
+        return selftest.run(argv)
+    if "--agent-child" in argv:
+        return run_agent_child()
     if "--agent" in argv:
         return run_agent()
-    SettingsWindow().mainloop()
+    if "--start-agent" in argv:  # e.g. right after an update
+        start_agent()
+    updated_from = argv[argv.index("--updated") + 1] if "--updated" in argv[:-1] else None
+    SettingsWindow(check_now="--check-updates" in argv, updated_from=updated_from).mainloop()
     return 0
 
 

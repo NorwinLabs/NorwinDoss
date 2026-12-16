@@ -15,6 +15,36 @@ def settings_dir() -> Path:
     return base / "NorwinDoss"
 
 
+def data_dir() -> Path:
+    """Large per-machine files (downloaded models). Kept across updates."""
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    return base / "NorwinDoss"
+
+
+def app_dir() -> Path:
+    """Folder of NorwinDoss.exe when packaged, else the source checkout."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def models_dir() -> Path:
+    """Where the Setup tab downloads models to."""
+    return data_dir() / "models"
+
+
+def search_dirs() -> list:
+    """Places a relative path like models/vosk is looked up, in order."""
+    out = []
+    for d in (Path.cwd(), app_dir(), data_dir()):
+        if d not in out:
+            out.append(d)
+    return out
+
+
 SETTINGS_FILE = settings_dir() / "settings.json"
 PID_FILE = settings_dir() / "agent.pid"
 
@@ -24,7 +54,7 @@ class Settings:
     backend: str = "llama-cpp"        # or "ollama"
     model: str = ""                   # GGUF path, or Ollama model name
     ollama_host: str = "http://127.0.0.1:11434"
-    voice: bool = False
+    voice: bool = True                # always listening for "Hey Doss"
     wake_word: str = "doss"
     piper_voice: str = ""
     vosk_model: str = ""
@@ -33,10 +63,19 @@ class Settings:
     temperature: float = 0.7
     gpu_layers: int = 0
     awake_secs: float = 8.0
+    overlay: bool = True              # listening HUD at the top of the screen
+    eye_tracking: bool = False        # move the cursor with your eyes at start
+    camera: int = 0
+    blink_click: bool = False
+    face_model: str = ""
     system: str = ""
-    start_at_login: bool = False
-    auto_start_agent: bool = False    # launch the agent when the app opens
+    start_at_login: bool = True
+    auto_start_agent: bool = True     # launch the agent when the app opens
     check_updates: bool = True        # look for a new release when the app opens
+
+    @classmethod
+    def exists(cls, path: Path = None) -> bool:
+        return (path or SETTINGS_FILE).is_file()
 
     @classmethod
     def load(cls, path: Path = None) -> "Settings":
@@ -62,9 +101,17 @@ class Settings:
              "--gpu-layers", str(self.gpu_layers),
              "--awake-secs", str(self.awake_secs)]
         for flag, val in (("--model", self.model), ("--piper-voice", self.piper_voice),
-                          ("--vosk-model", self.vosk_model), ("--system", self.system)):
+                          ("--vosk-model", self.vosk_model), ("--system", self.system),
+                          ("--face-model", self.face_model)):
             if val.strip():
                 a += [flag, val.strip()]
+        a += ["--camera", str(self.camera)]
+        if not self.overlay:
+            a.append("--no-overlay")
+        if self.eye_tracking:
+            a.append("--eye-tracking")
+        if self.blink_click:
+            a.append("--blink-click")
         if self.voice:
             a.append("--voice")
             for w in self.wake_word.replace(",", " ").split():

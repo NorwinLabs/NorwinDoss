@@ -3,12 +3,13 @@
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Optional
 
 from . import offline
 from .assistant import DEFAULT_SYSTEM, Assistant
-from .voice import DEFAULT_WAKE_WORDS, Listener, Speaker, split_sentences
+from .voice import DEFAULT_WAKE_WORDS, Listener, Speaker, split_sentences, strip_wake
 from .backends import LlamaCppBackend, OllamaBackend
 
 HELP = """Commands:
@@ -39,9 +40,19 @@ def build_parser():
     p.add_argument("--piper-voice", default=os.environ.get("PIPER_VOICE"),
                    help="path to a Piper .onnx voice (otherwise eSpeak NG is used)")
     p.add_argument("--wake-word", action="append",
-                   help="word that wakes the assistant (repeatable; default: doss and near-sounds)")
+                   help="name that wakes the assistant, said as \"Hey <name>\" (repeatable; default: doss and near-sounds)")
     p.add_argument("--awake-secs", type=float, default=8.0,
                    help="silence before going back to sleep")
+    p.add_argument("--no-overlay", action="store_true",
+                   help="don't show the listening HUD at the top of the screen")
+    p.add_argument("--eye-tracking", action="store_true",
+                   help="GUI: move the mouse cursor with your eyes (webcam); Ctrl+Alt+E toggles")
+    p.add_argument("--camera", type=int, default=0, help="webcam index for eye tracking")
+    p.add_argument("--blink-click", action="store_true",
+                   help="eye tracking: a deliberate ~half-second blink clicks")
+    p.add_argument("--face-model", default=os.environ.get("FACE_MODEL")
+                   or find_path("models/face_landmarker.task"),
+                   help="MediaPipe face_landmarker.task file for eye tracking")
     p.add_argument("--gui", action="store_true",
                    help="show the on-screen desktop companion (add --voice for hands-free)")
     p.add_argument("--install-startup", action="store_true",
@@ -52,12 +63,10 @@ def build_parser():
     return p
 
 
-ROOT = Path(__file__).resolve().parent.parent
-
-
 def find_path(rel: str) -> str:
-    """Resolve a relative path against the cwd first, then the install folder."""
-    for base in (Path.cwd(), ROOT):
+    """Resolve a relative path: the cwd, then the app folder, then downloaded models."""
+    from .settings import search_dirs
+    for base in search_dirs():
         if (base / rel).exists():
             return str(base / rel)
     return rel
@@ -68,11 +77,15 @@ def resolve_model(args) -> str:
     if model:
         return model
     if args.backend == "llama-cpp":
-        found = sorted(Path(find_path("models")).glob("*.gguf"))
+        from .settings import search_dirs
+        found = sorted({p.resolve() for d in search_dirs() for p in (d / "models").glob("*.gguf")})
         if len(found) == 1:
             return str(found[0])
         raise SystemExit(
-            "No model chosen. Put exactly one .gguf file in ./models, or pass --model PATH."
+            "No chat model chosen yet. Open NorwinDoss Settings -> Setup and download one, "
+            "or put exactly one .gguf file in the models folder."
+            if not found else
+            "Several .gguf models found; choose one in Settings -> Model (or --model PATH)."
         )
     raise SystemExit("Pass --model NAME for the ollama backend (e.g. --model llama3.2).")
 
@@ -113,10 +126,16 @@ def _tee(reply, speaker, on_speak=None):
 
 
 def voice_loop(assistant: Assistant, listener, speaker, wake_words=None, awake_secs=8.0,
-               on_state=lambda state: None, out=None, stop=lambda: False) -> None:
-    """Sleep until a wake word, then hold a conversation until `awake_secs` of silence."""
+               on_state=lambda state: None, out=None, stop=lambda: False,
+               commands=None) -> None:
+    """Sleep until "Hey Doss", then hold a conversation until `awake_secs` of silence.
+
+    `commands` maps spoken phrases (lowercase) to callables returning a reply to say.
+    """
     wake_words = wake_words or list(DEFAULT_WAKE_WORDS)
-    print(f"NorwinDoss voice mode (offline). Say '{wake_words[0]}' to wake me. Ctrl+C exits.")
+    commands = commands or {}
+    print(f"NorwinDoss voice mode (offline). Say 'Hey {wake_words[0].title()}' to wake me. "
+          "Ctrl+C exits.")
     while not stop():
         try:
             print("\n[sleeping... say the wake word]")
@@ -130,12 +149,16 @@ def voice_loop(assistant: Assistant, listener, speaker, wake_words=None, awake_s
                 heard = listener.listen(timeout=awake_secs)
                 if heard is None:
                     break  # silence: back to sleep
-                # Allow "doss, what time is it" - drop the wake word itself.
-                heard = " ".join(w for w in heard.split() if w.lower() not in wake_words)
+                # Allow "hey doss, what time is it" - drop the wake phrase itself.
+                heard = strip_wake(heard, wake_words)
                 if not heard:
                     continue
                 print(f"you> {heard}")
                 cmd = heard.lower().strip(" .")
+                if cmd in commands:
+                    on_state("speaking")
+                    speaker.say(commands[cmd]() or "Done.")
+                    continue
                 if cmd in ("quit", "exit", "goodbye", "shut down"):
                     speaker.say("Goodbye.")
                     return
@@ -155,6 +178,11 @@ def voice_loop(assistant: Assistant, listener, speaker, wake_words=None, awake_s
             return
         except Exception as e:
             print(f"\n[error: {e}]")
+            on_state("sleeping")
+            for _ in range(30):  # e.g. microphone unplugged: wait, then listen again
+                if stop():
+                    return
+                time.sleep(0.1)
 
 
 def repl(assistant: Assistant) -> None:
@@ -210,8 +238,16 @@ def main(argv: Optional[list] = None) -> int:
             winstartup.uninstall()
         return 0
     offline.install()  # nothing below can reach beyond this machine
+    try:
+        backend = make_backend(args)
+    except SystemExit as e:
+        if not args.gui:
+            raise
+        # The companion should still start (and listen) so it can say what's missing.
+        from .backends import SetupBackend
+        backend = SetupBackend(str(e))
     assistant = Assistant(
-        make_backend(args),
+        backend,
         system=args.system,
         temperature=args.temperature,
         max_tokens=args.max_tokens,
