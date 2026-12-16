@@ -441,7 +441,7 @@ class SettingsWindow(tk.Tk):
                 self.install_update()
         elif manual:
             if err:
-                messagebox.showerror("Update check failed", f"Couldn't reach GitHub:\n{err}")
+                messagebox.showerror("Update check failed", f"Couldn't check for updates:\n{err}")
             else:
                 messagebox.showinfo("Up to date", f"You're on the latest version (v{__version__}).")
 

@@ -31,7 +31,7 @@ jobs:
           Compress-Archive -Path dist\NorwinDoss -DestinationPath NorwinDoss-windows.zip
           # The in-app updater checks downloads against this before installing.
           $h = (Get-FileHash NorwinDoss-windows.zip -Algorithm SHA256).Hash.ToLower()
-          "$h  NorwinDoss-windows.zip" | Out-File -Encoding ascii NorwinDoss-windows.zip.sha256
+          [IO.File]::WriteAllText("$PWD\NorwinDoss-windows.zip.sha256", "$h  NorwinDoss-windows.zip`n")
       - uses: actions/upload-artifact@v4
         with:
           name: NorwinDoss-windows

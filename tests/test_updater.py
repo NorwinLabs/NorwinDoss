@@ -1,5 +1,9 @@
 import unittest
 
+import urllib.error
+from unittest import mock
+
+from norwindoss import updater
 from norwindoss.updater import is_newer, parse_version
 
 
@@ -13,3 +17,9 @@ class UpdaterTests(unittest.TestCase):
         self.assertTrue(is_newer("1.0.0", "0.1.0"))
         self.assertFalse(is_newer("v0.1.0", "0.1.0"))
         self.assertFalse(is_newer("0.0.9", "0.1.0"))
+
+    def test_private_or_missing_releases_are_an_error_not_up_to_date(self):
+        err = urllib.error.HTTPError(updater.API_URL, 404, "Not Found", {}, None)
+        with mock.patch("urllib.request.urlopen", side_effect=err):
+            with self.assertRaises(OSError):
+                updater.check()

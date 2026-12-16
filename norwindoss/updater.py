@@ -60,8 +60,10 @@ def check(timeout: float = 8.0) -> Optional[Update]:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = json.load(r)
     except urllib.error.HTTPError as e:
-        if e.code == 404:  # no release published yet
-            return None
+        if e.code == 404:
+            # No public release: none published yet, or the repository is private
+            # (then installed copies can't see releases without a GitHub login).
+            raise OSError(f"no public release found at github.com/{REPO}") from e
         raise
     tag = data.get("tag_name", "")
     if not tag or not is_newer(tag):
