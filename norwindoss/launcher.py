@@ -519,6 +519,8 @@ def main(argv=None) -> int:
     if "--start-agent" in argv:  # e.g. right after an update
         start_agent()
     updated_from = argv[argv.index("--updated") + 1] if "--updated" in argv[:-1] else None
+    if updated_from:  # the installer has finished; drop the unpacked download
+        updater.cleanup()
     SettingsWindow(check_now="--check-updates" in argv, updated_from=updated_from).mainloop()
     return 0
 

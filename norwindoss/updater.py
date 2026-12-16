@@ -248,6 +248,11 @@ def run_apply_update(argv: list) -> int:
     return 0
 
 
+def cleanup() -> None:
+    """Remove the downloaded and unpacked update (a few hundred MB) after installing."""
+    shutil.rmtree(Path(tempfile.gettempdir()) / "NorwinDoss-update", ignore_errors=True)
+
+
 def launch_swap(new_root: Path, relaunch_args: list) -> None:
     """Start the new version's installer; the caller must then exit promptly."""
     app = Path(sys.executable).resolve().parent
