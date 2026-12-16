@@ -240,12 +240,13 @@ def main(argv: Optional[list] = None) -> int:
     offline.install()  # nothing below can reach beyond this machine
     try:
         backend = make_backend(args)
-    except SystemExit as e:
+    except (SystemExit, Exception) as e:
         if not args.gui:
             raise
-        # The companion should still start (and listen) so it can say what's missing.
+        # The companion should still start (and listen) so it can say what's wrong,
+        # rather than crash at login and be restarted over and over.
         from .backends import SetupBackend
-        backend = SetupBackend(str(e))
+        backend = SetupBackend(str(e), engine_failed=not isinstance(e, SystemExit))
     assistant = Assistant(
         backend,
         system=args.system,

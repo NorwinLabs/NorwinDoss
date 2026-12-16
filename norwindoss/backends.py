@@ -20,13 +20,17 @@ class SetupBackend(Backend):
     """Stand-in when no chat model is available yet: Doss still runs and listens,
     and explains what to set up instead of crashing at login."""
 
-    def __init__(self, problem: str):
-        self.problem = problem
+    def __init__(self, problem: str, engine_failed: bool = False):
+        self.problem, self.engine_failed = problem, engine_failed
 
     def stream(self, messages, temperature, max_tokens):
-        yield ("I can hear you, but my chat model isn't set up yet. "
-               "Right-click me and choose Settings, then download one on the Setup tab. ")
-        yield f"({self.problem.splitlines()[0]})"
+        if self.engine_failed:
+            yield ("I can hear you, but my chat engine couldn't start on this PC. "
+                   "Try updating NorwinDoss from Settings. ")
+        else:
+            yield ("I can hear you, but my chat model isn't set up yet. "
+                   "Right-click me and choose Settings, then download one on the Setup tab. ")
+        yield f"({(self.problem.splitlines() or ['unknown error'])[0]})"
 
 
 class LlamaCppBackend(Backend):

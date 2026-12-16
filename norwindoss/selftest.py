@@ -10,6 +10,10 @@ import traceback
 from pathlib import Path
 
 
+class Warn(Exception):
+    """Worth reporting, but not a broken install (e.g. no microphone on a build server)."""
+
+
 def _checks():
     from . import __version__, models
     from .settings import Settings
@@ -18,8 +22,19 @@ def _checks():
     found = {m.key: models.find_installed(m, s) for m in models.CATALOG}
 
     def chat():
-        import llama_cpp  # noqa: F401
-        return f"llama-cpp {llama_cpp.__version__}" + ("" if found["brain"] else " (no chat model downloaded)")
+        import llama_cpp
+        if not found["brain"]:
+            return f"llama-cpp {llama_cpp.__version__} (no chat model downloaded)"
+        # Load the real model and have it answer, so we know Doss can think here.
+        from .backends import LlamaCppBackend
+        t = time.monotonic()
+        b = LlamaCppBackend(str(found["brain"]), n_ctx=512)
+        loaded = time.monotonic() - t
+        t = time.monotonic()
+        reply = "".join(b.stream([{"role": "user", "content": "Reply with just the word: ready"}],
+                                 0.0, 8)).strip()
+        return (f"{Path(found['brain']).name} loads in {loaded:.1f}s, "
+                f"answered {reply!r} in {time.monotonic() - t:.1f}s")
 
     def speech():
         import vosk
@@ -36,7 +51,10 @@ def _checks():
 
     def microphone():
         import sounddevice as sd
-        dev = sd.query_devices(kind="input")
+        try:
+            dev = sd.query_devices(kind="input")
+        except Exception as e:
+            raise Warn(f"no microphone found ({e})")
         return f"default input: {dev['name']}"
 
     def eyes():
@@ -77,6 +95,8 @@ def run(argv) -> int:
         t = time.monotonic()
         try:
             res = f"OK    {name:<11} {fn()}  ({time.monotonic() - t:.1f}s)"
+        except Warn as e:
+            res = f"WARN  {name:<11} {e}"
         except BaseException as e:  # SystemExit from missing engines counts as a failure too
             ok = False
             res = f"FAIL  {name:<11} {e!r}\n" + "".join(

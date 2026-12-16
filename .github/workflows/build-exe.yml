@@ -25,6 +25,13 @@ jobs:
       - name: Build
         shell: cmd
         run: build_exe.bat
+      # Make sure the packaged app can load every engine before publishing it.
+      - name: Self-test the exe
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\NorwinDoss\NorwinDoss.exe -ArgumentList "--self-test", "selftest.txt" -PassThru -Wait
+          Get-Content selftest.txt
+          if ($p.ExitCode -ne 0) { throw "self-test failed" }
       - name: Zip
         shell: pwsh
         run: |

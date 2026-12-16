@@ -118,6 +118,8 @@ class AlwaysOnTests(unittest.TestCase):
         text = "".join(SetupBackend("No chat model chosen yet.\nmore").stream([], 0.7, 10))
         self.assertIn("Setup", text)
         self.assertIn("No chat model chosen yet.", text)
+        crash = "".join(SetupBackend("[WinError -1073741795]", engine_failed=True).stream([], 0.7, 9))
+        self.assertIn("couldn't start", crash)
 
     def test_strip_wake_as_vosk_hears_it(self):
         self.assertEqual(strip_wake("hay dos what time is it"), "what time is it")
