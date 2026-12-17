@@ -11,6 +11,12 @@ try:
 except ImportError:  # pragma: no cover
     HAVE = False
 
+try:  # the eye-tracking view is a Tk window; some Linux Pythons ship without Tk
+    import tkinter  # noqa: F401
+    HAVE_TK = True
+except ImportError:  # pragma: no cover
+    HAVE_TK = False
+
 
 @unittest.skipUnless(HAVE, "needs numpy and Pillow")
 class IslandTests(unittest.TestCase):
@@ -159,7 +165,7 @@ class IslandStateTests(unittest.TestCase):
         self.assertEqual(isl._mode(now() + 60), "rest")
 
 
-@unittest.skipUnless(HAVE, "needs numpy and Pillow")
+@unittest.skipUnless(HAVE and HAVE_TK, "needs numpy, Pillow and tkinter")
 class EyeViewDrawingTests(unittest.TestCase):
     def fake_face(self):
         # 478 points: a ring for the face, eyes around (220,200) and (300,200).

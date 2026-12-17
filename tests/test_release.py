@@ -6,9 +6,13 @@ from pathlib import Path
 from unittest import mock
 
 from norwindoss import models, updater
-from norwindoss.launcher import Backoff
 from norwindoss.settings import Settings
 from norwindoss.voice import strip_wake
+
+try:  # the settings window needs Tk, which some Linux Pythons leave out
+    from norwindoss.launcher import Backoff
+except ImportError:  # pragma: no cover
+    Backoff = None
 
 
 def make_release(d: Path, tamper=False):
@@ -57,12 +61,21 @@ class UpdateInstallTests(unittest.TestCase):
             with zipfile.ZipFile(z, "w") as f:
                 f.writestr("../outside.txt", b"x")
                 f.writestr("NorwinDoss/NorwinDoss.exe", b"x")
-            with self.assertRaises(ValueError):
-                updater.prepare(updater.Update("9", "p", z.as_uri()))
+            sha = Path(d) / "evil.zip.sha256"
+            sha.write_text(hashlib.sha256(z.read_bytes()).hexdigest())
+            with self.assertRaisesRegex(ValueError, "unsafe path"):
+                updater.prepare(updater.Update("9", "p", z.as_uri(), sha.as_uri()))
+
+    def test_prepare_refuses_release_without_checksum(self):
+        with tempfile.TemporaryDirectory() as d:
+            up = make_release(Path(d))._replace(sha256_url="")
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                updater.prepare(up)
 
     def test_apply_update_over_install(self):
         import subprocess
         import sys
+        import threading
         import time
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
@@ -78,6 +91,9 @@ class UpdateInstallTests(unittest.TestCase):
             (new / "_internal" / "pkg" / "fresh.pyd").write_text("new")
             # It waits for the old program to exit first.
             old = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1.5)"])
+            # Reap it when it exits: on Linux and macOS an unreaped child still looks
+            # alive, which made this test wait out the full 60 s timeout.
+            threading.Thread(target=old.wait, daemon=True).start()
             t = time.monotonic()
             updater.apply_update(new, app, old.pid)
             self.assertGreater(time.monotonic() - t, 1.0)
@@ -103,6 +119,7 @@ class UpdateInstallTests(unittest.TestCase):
 
 
 class AlwaysOnTests(unittest.TestCase):
+    @unittest.skipIf(Backoff is None, "needs tkinter")
     def test_backoff_grows_and_resets(self):
         b = Backoff(first=2, limit=10, healthy_after=60)
         self.assertEqual([b.next(1), b.next(1), b.next(1), b.next(1)], [2, 4, 8, 10])

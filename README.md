@@ -3,7 +3,7 @@
 A chat assistant that runs on a **local AI model** and never uses the Internet.
 
 - Model runs on your machine: in-process GGUF via `llama-cpp-python`, or a local Ollama server on `127.0.0.1`.
-- Offline is enforced in code: `norwindoss/offline.py` blocks every non-loopback socket connection, so even a misconfigured backend can't reach out.
+- Offline is enforced in code: `norwindoss/offline.py` blocks every non-loopback connection, UDP packet and DNS lookup, so even a misconfigured backend can't reach out.
 - Streaming replies, automatic context-window trimming, save/load conversations.
 
 ## Setup
@@ -105,7 +105,7 @@ Out of the box Doss is always on: voice is enabled, it starts with Windows, and 
 
 ### Updates
 
-The settings window checks GitHub for a newer release when it opens (toggle in Settings -> General) and has a **Check for updates** button. When an update is available, **Install update** downloads it, checks it against the SHA-256 published with the release, and restarts into the new version (the agent comes back on if it was on). Settings and downloaded models are kept. Running from source, it opens the release page instead (use `git pull`).
+The settings window checks GitHub for a newer release when it opens (toggle in Settings -> General) and has a **Check for updates** button. When an update is available, **Install update** downloads it, checks it against the SHA-256 published with the release (a release without one is refused), and restarts into the new version (the agent comes back on if it was on). Settings and downloaded models are kept. Running from source, it opens the release page instead (use `git pull`).
 
 Network access happens only in the settings window (update checks, installs and model downloads you click). The agent itself stays offline.
 
@@ -122,3 +122,5 @@ Without the exe: `python -m norwindoss.launcher`.
 ```bash
 python -m unittest discover tests
 ```
+
+No models, microphone or webcam are needed. Tests that draw the glass island need numpy and Pillow, and the settings-window tests need tkinter; they are skipped when those are missing. GitHub Actions runs the suite on Windows and Linux (Python 3.9 and 3.12) for every pull request.

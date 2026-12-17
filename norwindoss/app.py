@@ -40,6 +40,8 @@ def run_gui(args, assistant: Assistant) -> int:
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w")
 
+    # One question at a time: typed and spoken questions share one model and one
+    # conversation, and llama.cpp can't answer two at once.
     busy = threading.Lock()
     stopping = threading.Event()
     speaker, speaker_problem = None, ""
@@ -124,7 +126,8 @@ def run_gui(args, assistant: Assistant) -> int:
             voice_loop(assistant, listener, speaker or _Silent(),
                        args.wake_word or list(DEFAULT_WAKE_WORDS),
                        args.awake_secs, on_state=on_state, out=writer, stop=stopping.is_set,
-                       commands={**eyes.voice_commands(), **voice_tuning_commands(speaker)})
+                       commands={**eyes.voice_commands(), **voice_tuning_commands(speaker)},
+                       turn_lock=busy)
 
         threading.Thread(target=voice_thread, daemon=True).start()
 

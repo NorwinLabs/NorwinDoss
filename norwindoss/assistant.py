@@ -1,10 +1,14 @@
 """Conversation state with context-window trimming and on-disk history."""
 
 import json
+import os
 from pathlib import Path
-from typing import Iterator, List, Optional
+from typing import Iterator, List
 
 from .backends import Backend, Message
+
+# Roles a saved conversation may hold (the system prompt is kept separately).
+ROLES = ("user", "assistant")
 
 DEFAULT_SYSTEM = (
     "You are NorwinDoss, a helpful, concise AI assistant running fully offline on the "
@@ -69,7 +73,19 @@ class Assistant:
         self.history.clear()
 
     def save(self, path: Path) -> None:
-        path.write_text(json.dumps(self.history, indent=2), encoding="utf-8")
+        path = Path(path)
+        # Write beside the target, then swap it in, so a crash can't leave half a file.
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(self.history, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
 
     def load(self, path: Path) -> None:
-        self.history = json.loads(path.read_text(encoding="utf-8"))
+        """Replace the conversation with a saved one. Raises ValueError for a file
+        that isn't a saved conversation (the current one is then kept)."""
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(data, list) or not all(
+            isinstance(m, dict) and m.get("role") in ROLES and isinstance(m.get("content"), str)
+            for m in data
+        ):
+            raise ValueError(f"{path} is not a saved NorwinDoss conversation")
+        self.history = [{"role": m["role"], "content": m["content"]} for m in data]
