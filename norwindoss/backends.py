@@ -1,6 +1,7 @@
 """Local model backends. Both run entirely on this machine."""
 
 import json
+import urllib.error
 import urllib.request
 from typing import Dict, Iterator, List
 
@@ -84,7 +85,19 @@ class OllamaBackend(Backend):
         req = urllib.request.Request(
             f"{self.host}/api/chat", data=body, headers={"Content-Type": "application/json"}
         )
-        with urllib.request.urlopen(req) as resp:
+        try:
+            resp = urllib.request.urlopen(req)
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace").strip()
+            try:
+                detail = json.loads(detail).get("error", detail)
+            except (ValueError, AttributeError):
+                pass
+            raise RuntimeError(f"Ollama error: {detail or e}") from e
+        except urllib.error.URLError as e:
+            raise RuntimeError(f"Can't reach Ollama at {self.host} ({e.reason}). "
+                               "Is Ollama running (ollama serve)?") from e
+        with resp:
             for line in resp:
                 if not line.strip():
                     continue

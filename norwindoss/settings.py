@@ -1,6 +1,7 @@
 """Persistent user settings shared by the settings window and the agent."""
 
 import json
+import math
 import os
 import sys
 from dataclasses import asdict, dataclass, fields
@@ -49,6 +50,33 @@ SETTINGS_FILE = settings_dir() / "settings.json"
 PID_FILE = settings_dir() / "agent.pid"
 
 
+def _coerce(value, default):
+    """`value` as the type of `default`, or None if it can't be (hand-edited file)."""
+    if isinstance(default, bool):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)) and value in (0, 1):
+            return bool(value)
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            return value.strip().lower() == "true"
+        return None
+    if isinstance(default, (int, float)):
+        if isinstance(value, bool):
+            return None
+        try:
+            f = float(value)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(f):
+            return None
+        if isinstance(default, int):
+            return int(f) if f.is_integer() else None
+        return f
+    if isinstance(default, str):
+        return value if isinstance(value, str) else None
+    return value
+
+
 @dataclass
 class Settings:
     backend: str = "llama-cpp"        # or "ollama"
@@ -87,13 +115,29 @@ class Settings:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return cls()
-        known = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in raw.items() if k in known})
+        if not isinstance(raw, dict):
+            return cls()
+        defaults = cls()
+        values = {}
+        for f in fields(cls):
+            if f.name in raw:
+                v = _coerce(raw[f.name], getattr(defaults, f.name))
+                if v is not None:  # a damaged value falls back to its default
+                    values[f.name] = v
+        return cls(**values)
 
     def save(self, path: Path = None) -> None:
         path = path or SETTINGS_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        # Both the settings window and the agent write this file: write a temp
+        # copy and swap it in, so a crash mid-save never leaves it half written.
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        try:
+            os.replace(tmp, path)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
 
     def to_argv(self) -> list:
         """Equivalent command-line arguments for the agent (always GUI mode)."""

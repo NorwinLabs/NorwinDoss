@@ -1,0 +1,29 @@
+name: Tests
+# Runs the test suite on every pull request (and on demand), so changes are checked
+# before they reach main. Releases are still built by build-exe.yml.
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python-version: ["3.9", "3.12"]
+        exclude:  # setup-python has no 3.9 for the newest Ubuntu; Windows covers it
+          - os: ubuntu-latest
+            python-version: "3.9"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      # numpy and Pillow let the glass island and eye-view drawing tests run too.
+      - name: Install test extras
+        run: python -m pip install numpy pillow
+      - name: Run tests
+        run: python -m unittest discover tests -v

@@ -2,7 +2,8 @@
 
 Network use lives only here and in models.py (the settings window). The agent
 itself stays offline. Installing an update:
-  1. download the release zip and check it against the published SHA-256,
+  1. download the release zip and check it against the published SHA-256
+     (a release without one is refused),
   2. unpack it next to the download,
   3. start the NEW exe from the temp folder with --apply-update: it waits for the
      old NorwinDoss to close, copies itself over the install folder (downloaded
@@ -142,16 +143,19 @@ def prepare(up: Update, progress: Progress = lambda d, t: None,
     """Download, verify and unpack an update. Returns the new app folder."""
     if not up.download.endswith(".zip"):
         raise ValueError("this release has no downloadable zip")
+    if not up.sha256_url:
+        # Every release publishes one; never install a download we can't verify.
+        raise ValueError("this release has no checksum, so it can't be verified; "
+                         "download it from the release page instead")
     work = Path(tempfile.gettempdir()) / "NorwinDoss-update"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     zpath = download(up.download, work / "update.zip", progress, cancel)
-    if up.sha256_url:
-        req = urllib.request.Request(up.sha256_url, headers=UA)
-        with urllib.request.urlopen(req, timeout=30) as r:
-            want = expected_sha(r.read().decode("utf-8", "replace"))
-        if sha256_of(zpath) != want:
-            raise ValueError("the download is damaged (checksum mismatch); try again")
+    req = urllib.request.Request(up.sha256_url, headers=UA)
+    with urllib.request.urlopen(req, timeout=30) as r:
+        want = expected_sha(r.read(4096).decode("utf-8", "replace"))
+    if sha256_of(zpath) != want:
+        raise ValueError("the download is damaged (checksum mismatch); try again")
     with zipfile.ZipFile(zpath) as z:
         for name in z.namelist():  # refuse paths that would escape the folder
             if name.startswith(("/", "\\")) or ".." in Path(name).parts:

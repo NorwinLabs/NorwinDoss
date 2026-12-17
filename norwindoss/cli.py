@@ -1,6 +1,7 @@
 """Command-line chat interface."""
 
 import argparse
+import contextlib
 import os
 import sys
 import time
@@ -131,13 +132,16 @@ def _tee(reply, speaker, on_speak=None):
 
 def voice_loop(assistant: Assistant, listener, speaker, wake_words=None, awake_secs=8.0,
                on_state=lambda state: None, out=None, stop=lambda: False,
-               commands=None) -> None:
+               commands=None, turn_lock=None) -> None:
     """Sleep until "Hey Doss", then hold a conversation until `awake_secs` of silence.
 
     `commands` maps spoken phrases (lowercase) to callables returning a reply to say.
+    `turn_lock` is held while the conversation changes, so typed questions (the
+    companion's text box) never run on the model at the same time as spoken ones.
     """
     wake_words = wake_words or list(DEFAULT_WAKE_WORDS)
     commands = commands or {}
+    turn_lock = turn_lock or contextlib.nullcontext()
     print(f"NorwinDoss voice mode (offline). Say 'Hey {wake_words[0].title()}' to wake me. "
           "Ctrl+C exits.")
     while not stop():
@@ -172,13 +176,15 @@ def voice_loop(assistant: Assistant, listener, speaker, wake_words=None, awake_s
                     speaker.say("Going to sleep.")
                     break
                 if cmd in ("reset", "clear conversation"):
-                    assistant.reset()
+                    with turn_lock:
+                        assistant.reset()
                     speaker.say("Conversation cleared.")
                     continue
                 print("bot> ", end="", flush=True)
                 on_state("thinking")
-                run_turn(assistant, heard, out=out or sys.stdout, speaker=speaker,
-                         on_speak=lambda: on_state("speaking"))
+                with turn_lock:  # waits if a typed question is still being answered
+                    run_turn(assistant, heard, out=out or sys.stdout, speaker=speaker,
+                             on_speak=lambda: on_state("speaking"))
         except KeyboardInterrupt:
             print()
             return
@@ -268,7 +274,14 @@ def main(argv: Optional[list] = None) -> int:
                    Speaker(args.piper_voice, args.voice_speed, args.voice_pitch, args.voice_volume),
                    args.wake_word, args.awake_secs)
     elif args.prompt:
-        run_turn(assistant, args.prompt)
+        try:
+            run_turn(assistant, args.prompt)
+        except KeyboardInterrupt:
+            print("\n[interrupted]")
+            return 130
+        except Exception as e:
+            print(f"\n[error: {e}]", file=sys.stderr)
+            return 1
     else:
         repl(assistant)
     return 0
