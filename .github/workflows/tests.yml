@@ -13,6 +13,9 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
         python-version: ["3.9", "3.12"]
+        exclude:  # setup-python has no 3.9 for the newest Ubuntu; Windows covers it
+          - os: ubuntu-latest
+            python-version: "3.9"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

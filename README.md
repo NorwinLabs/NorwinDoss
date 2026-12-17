@@ -123,4 +123,4 @@ Without the exe: `python -m norwindoss.launcher`.
 python -m unittest discover tests
 ```
 
-No models, microphone or webcam are needed. Tests that draw the glass island need numpy and Pillow, and the settings-window tests need tkinter; they are skipped when those are missing. GitHub Actions runs the suite on Windows and Linux (Python 3.9 and 3.12) for every pull request.
+No models, microphone or webcam are needed. Tests that draw the glass island need numpy and Pillow, and the settings-window tests need tkinter; they are skipped when those are missing. GitHub Actions runs the suite for every pull request on Windows (Python 3.9 and 3.12) and Linux (3.12).
